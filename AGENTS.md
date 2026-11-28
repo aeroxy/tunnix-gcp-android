@@ -27,8 +27,13 @@ behaviour where one exists; note where it differs.
 
 - The app is always outside its own VPN (`addDisallowedApplication(self)`, or simply not allowed):
   the tunnix child process and the router's direct sockets rely on it to not loop.
-- The VPN stays up while the tunnel is rebuilt, so traffic meant for the tunnel fails rather than
-  leaking around it.
+- Once the VPN is up it stays up until the user disconnects: while the tunnel is rebuilt, and when it
+  can't be ("tunnel down", waiting for a retry), traffic meant for the tunnel fails rather than
+  leaking around it. Everything that changes the VPN after connecting runs in the session coroutine,
+  one step at a time.
+- Loopback means `Networks.LOOPBACK` (127.0.0.1), never `InetAddress.getLoopbackAddress()`, which is
+  `::1` on Android while tunnix, hev and the router use IPv4.
+- The router only serves hev, which logs in with a per-session SOCKS5 username/password.
 - tunnix carries TCP only. UDP to tunnel-bound destinations is dropped, never sent direct.
 - DNS for tunnel-bound names gets fake addresses from `198.18.0.0/15` (A only; AAAA, HTTPS and SVCB
   get empty answers so apps use the fake A). The real name reaches tunnix's server in the SOCKS5
@@ -44,7 +49,8 @@ behaviour where one exists; note where it differs.
   (`.github/workflows/build.yml`, which GitHub reads from the default branch).
 - `core/` tests run on the JVM: `./gradlew testDebugUnitTest`. Pure logic goes in `core/` so it can be
   tested; Android glue stays thin.
-- Native versions are pinned in `gradle.properties` (`tunnix.version`, `hev.version`, `hev.sha256`).
+- Native versions are pinned in `gradle.properties` (`tunnix.version` with `tunnix.linuxSha256`, the
+  server zip's hash Cloud Shell checks; `hev.version` with `hev.sha256`).
 
 ## Conventions
 
