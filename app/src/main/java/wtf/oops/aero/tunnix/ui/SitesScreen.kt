@@ -223,7 +223,7 @@ private fun AddWebsiteDialog(onDismiss: () -> Unit, onAdd: (HostRule) -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 if (covered) Icons.Default.Check else Icons.Default.Close,
-                                contentDescription = null,
+                                contentDescription = stringResource(if (covered) R.string.website_covered else R.string.website_not_covered),
                                 tint = if (covered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(18.dp),
                             )

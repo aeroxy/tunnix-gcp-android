@@ -10,6 +10,7 @@ import wtf.oops.aero.tunnix.core.Target
 import java.io.BufferedInputStream
 import java.io.Closeable
 import java.io.DataInputStream
+import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -22,10 +23,14 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -36,6 +41,9 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * tunnix only carries TCP. UDP bound for the tunnel is dropped, which makes apps fall back to TCP
  * where they can (QUIC to HTTPS, for example); DNS is answered by [dns] before that rule applies.
+ *
+ * Any app on the phone can reach a loopback port, so the router only serves clients that log in
+ * with [username] and [password]: a fresh pair per VPN, known only to hev.
  */
 class Router(
     private val tunnixPort: () -> Int,
@@ -43,8 +51,10 @@ class Router(
     private val fakeIps: FakeIpPool,
     private val directIps: DirectIpCache,
     private val dns: DnsHandler,
+    private val username: String,
+    private val password: String,
 ) : Closeable {
-    private val server = ServerSocket(0, 128, InetAddress.getLoopbackAddress())
+    private val server = ServerSocket(0, 128, Networks.LOOPBACK)
     private val threads: ExecutorService = Executors.newCachedThreadPool(SmallThreads())
     private val open: MutableSet<Closeable> = ConcurrentHashMap.newKeySet()
     private val droppedUdpLogged = ConcurrentHashMap<String, Long>()
@@ -64,10 +74,17 @@ class Router(
                     if (!closed) EventLog.warn(TAG, "Stopped accepting connections", e)
                     return@execute
                 }
+                // Registered before anything else, so close() reaches it; one that raced close() goes now.
+                open += socket
+                if (closed) {
+                    open -= socket
+                    quietly(socket)
+                    return@execute
+                }
                 try {
                     threads.execute { serve(socket) }
                 } catch (e: RejectedExecutionException) {
-                    // Closed meanwhile.
+                    open -= socket
                     quietly(socket)
                     return@execute
                 }
@@ -83,18 +100,19 @@ class Router(
     }
 
     private fun serve(socket: Socket) {
-        open += socket
         try {
             socket.tcpNoDelay = true
+            // A client that stalls mid-handshake must not hold a thread forever.
+            socket.soTimeout = HANDSHAKE_TIMEOUT_MS
             val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
             val output = socket.getOutputStream()
-            if (input.readUnsignedByte() != Socks5.VERSION) return
-            input.readFully(ByteArray(input.readUnsignedByte())) // The offered methods; none is used.
-            output.write(byteArrayOf(Socks5.VERSION.toByte(), 0))
+            if (!logIn(input, output)) return
             if (input.readUnsignedByte() != Socks5.VERSION) return
             val command = input.readUnsignedByte()
             input.readUnsignedByte() // Reserved.
             val target = Socks5.readTarget(input, input.readUnsignedByte())
+            // Connections and UDP flows may sit idle for long; hev closes them when they time out.
+            socket.soTimeout = 0
             when (command) {
                 Socks5.CMD_CONNECT -> connect(socket, input, output, target)
                 Socks5.CMD_UDP_IN_TCP -> relayUdp(input, output)
@@ -111,13 +129,35 @@ class Router(
         }
     }
 
+    /** SOCKS5 method negotiation, requiring RFC 1929 username/password; false when refused. */
+    private fun logIn(input: DataInputStream, output: OutputStream): Boolean {
+        if (input.readUnsignedByte() != Socks5.VERSION) return false
+        val methods = ByteArray(input.readUnsignedByte()).also { input.readFully(it) }
+        if (Socks5.METHOD_PASSWORD.toByte() !in methods) {
+            output.write(byteArrayOf(Socks5.VERSION.toByte(), Socks5.METHOD_NONE_ACCEPTABLE.toByte()))
+            return false
+        }
+        output.write(byteArrayOf(Socks5.VERSION.toByte(), Socks5.METHOD_PASSWORD.toByte()))
+        if (input.readUnsignedByte() != 1) return false
+        val user = ByteArray(input.readUnsignedByte()).also { input.readFully(it) }
+        val pass = ByteArray(input.readUnsignedByte()).also { input.readFully(it) }
+        val accepted = MessageDigest.isEqual(user, username.toByteArray()) && MessageDigest.isEqual(pass, password.toByteArray())
+        output.write(byteArrayOf(1, if (accepted) 0 else 1))
+        return accepted
+    }
+
     // ---- TCP ----
 
     private fun connect(client: Socket, clientIn: InputStream, clientOut: OutputStream, requested: Target) {
-        // Nothing listens on the VPN's own addresses over TCP. Refusing at once matters for Android's
-        // Private DNS probe (port 853 on the VPN's DNS address), which otherwise waits out a timeout
-        // before falling back to plain DNS.
         if (requested is Target.Ip && requested.address.address in Networks.TUN) {
+            // DNS over TCP, which resolvers fall back to for answers too big for UDP.
+            if (requested.address == dnsAddress && requested.port == 53) {
+                clientOut.write(Socks5.reply(Socks5.REP_SUCCEEDED))
+                return serveDnsOverTcp(DataInputStream(clientIn), clientOut)
+            }
+            // Nothing else listens on the VPN's own addresses. Refusing at once matters for Android's
+            // Private DNS probe (port 853 on the DNS address), which otherwise waits out a timeout
+            // before falling back to plain DNS.
             return clientOut.write(Socks5.reply(Socks5.REP_CONNECTION_REFUSED))
         }
         // A fake address from before the app restarted maps to no name; the app will look it up again.
@@ -140,28 +180,43 @@ class Router(
         }
     }
 
+    /** Each query is a 2-byte length and the message, both ways (RFC 1035 4.2.2). */
+    private fun serveDnsOverTcp(input: DataInputStream, output: OutputStream) {
+        while (true) {
+            val length = try {
+                input.readUnsignedShort()
+            } catch (e: EOFException) {
+                return
+            }
+            val query = ByteArray(length).also { input.readFully(it) }
+            val answer = CompletableFuture<ByteArray>()
+            dns.handle(query) { answer.complete(it) }
+            val response = try {
+                answer.get(DNS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            } catch (e: TimeoutException) {
+                return
+            }
+            output.write(byteArrayOf((response.size shr 8).toByte(), response.size.toByte()) + response)
+            output.flush()
+        }
+    }
+
     /** Through tunnix: a SOCKS5 CONNECT to its local port, with the name when there is one. */
     private fun openTunnel(target: Target, clientOut: OutputStream): Pair<Socket, InputStream>? {
         val socket = Socket()
         try {
-            socket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), tunnixPort()), 5_000)
+            socket.connect(InetSocketAddress(Networks.LOOPBACK, tunnixPort()), 5_000)
             socket.tcpNoDelay = true
+            // tunnix replies once Cloud Shell reached the target, so allow for that, but not forever.
+            socket.soTimeout = TUNNEL_CONNECT_TIMEOUT_MS
             val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
-            val output = socket.getOutputStream()
-            output.write(byteArrayOf(Socks5.VERSION.toByte(), 1, 0))
-            if (input.readUnsignedByte() != Socks5.VERSION || input.readUnsignedByte() != 0) {
-                throw IOException("tunnix refused the SOCKS5 greeting")
-            }
-            output.write(byteArrayOf(Socks5.VERSION.toByte(), Socks5.CMD_CONNECT.toByte(), 0) + Socks5.encodeTarget(target))
-            input.readUnsignedByte()
-            val reply = input.readUnsignedByte()
-            input.readUnsignedByte()
-            Socks5.readTarget(input, input.readUnsignedByte()) // The bound address; unused.
+            val reply = Socks5.connect(input, socket.getOutputStream(), target)
             clientOut.write(Socks5.reply(reply))
             if (reply != Socks5.REP_SUCCEEDED) {
                 quietly(socket)
                 return null
             }
+            socket.soTimeout = 0
             // Read through the buffered stream: it may already hold the first bytes from the far end.
             return socket to input
         } catch (e: IOException) {
@@ -300,13 +355,15 @@ class Router(
         is Target.Host -> InetAddress.getByName(target.name)
     }
 
+    /** Once a minute per destination; the map only keeps the destinations of the last minute. */
     private fun logDroppedUdp(target: Target) {
         val key = (target as? Target.Host)?.name ?: (target as Target.Ip).address.hostAddress.orEmpty()
         val now = System.currentTimeMillis()
-        val last = droppedUdpLogged.put(key, now)
-        if (last == null || now - last > 60_000) {
-            EventLog.info(TAG, "UDP to $key can't go through the tunnel (it carries TCP only); dropped")
-        }
+        val last = droppedUdpLogged[key]
+        if (last != null && now - last < 60_000) return
+        droppedUdpLogged[key] = now
+        if (droppedUdpLogged.size > 256) droppedUdpLogged.entries.removeIf { now - it.value >= 60_000 }
+        EventLog.info(TAG, "UDP to $key can't go through the tunnel (it carries TCP only); dropped")
     }
 
     private fun replyQuietly(out: OutputStream, code: Int) {
@@ -335,5 +392,8 @@ class Router(
 
     private companion object {
         const val TAG = "router"
+        const val HANDSHAKE_TIMEOUT_MS = 10_000
+        const val TUNNEL_CONNECT_TIMEOUT_MS = 30_000
+        const val DNS_TIMEOUT_MS = 10_000L
     }
 }

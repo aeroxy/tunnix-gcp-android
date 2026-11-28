@@ -10,6 +10,7 @@ import android.net.Network
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.OsConstants
 import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -24,8 +26,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
@@ -48,9 +49,9 @@ import wtf.oops.aero.tunnix.core.TunnixConfig
 import wtf.oops.aero.tunnix.data.Routing
 import java.io.File
 import java.io.IOException
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 /**
@@ -59,26 +60,36 @@ import java.util.concurrent.TimeUnit
  * client, and prove traffic flows. Only then does the VPN interface go up, feeding
  * hev-socks5-tunnel, which hands everything to the [Router].
  *
- * While connected it renews the cookie before it expires, and when tunnix exits (Cloud Shell
- * suspended, network changed for good) it rebuilds the tunnel behind a VPN that stays up, so
- * traffic meant for the tunnel never leaks out around it.
+ * Everything that changes the VPN after that (applying new settings, rebuilding the tunnel when
+ * tunnix exits, renewing the cookie) runs one step at a time in the session coroutine, so none of
+ * it races another or the teardown. Once the VPN is up it stays up until the user disconnects:
+ * when the tunnel can't be rebuilt, what was meant for it is cut off rather than sent out directly.
  */
 class TunnelService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
     private var session: Job? = null
-    private val vpnLock = Mutex()
     private lateinit var client: TunnixClient
     private val fakeIps = FakeIpPool()
     private val directIps = DirectIpCache()
 
+    // hev logs in to the router with these; any other app on the phone can't.
+    private val routerUser = randomHex(16)
+    private val routerPassword = randomHex(32)
+
     @Volatile
     private var policy = Routing().policy()
+
+    // Guarded by `this`: changed when the VPN interface is swapped and when it is torn down.
     private var router: Router? = null
     private var tun: ParcelFileDescriptor? = null
     private var hevRunning = false
+    private var closed = false
+
     private val networkChanges = Channel<Unit>(Channel.CONFLATED)
+    private val reloads = Channel<Unit>(Channel.CONFLATED)
+    private val retries = Channel<Unit>(Channel.CONFLATED)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     // The connection tunnix currently uses.
@@ -105,14 +116,20 @@ class TunnelService : VpnService() {
                 return START_NOT_STICKY
             }
             ACTION_RELOAD -> {
-                if (!running) return START_NOT_STICKY
-                scope.launch { reload() }
-                return START_STICKY
+                if (running) {
+                    reloads.trySend(Unit)
+                    return START_STICKY
+                }
+                if (current?.isActive != true) stopSelf(startId)
+                return START_NOT_STICKY
             }
         }
         // ACTION_START, or Android starting an always-on VPN (null intent or SERVICE_INTERFACE).
         goForeground(if (running) describe(TunnelStatus.state.value) else getString(R.string.status_connecting))
-        if (!running) {
+        if (running) {
+            // Connect pressed again while the tunnel is down behind the VPN: try now.
+            retries.trySend(Unit)
+        } else {
             session = scope.launch {
                 // Connecting right after disconnecting: let the old session finish its teardown first.
                 current?.join()
@@ -135,12 +152,12 @@ class TunnelService : VpnService() {
 
     private suspend fun runSession() {
         val failure = try {
+            synchronized(this) { closed = false }
             watchNetwork()
-            val routing = app.settings.routing.value
-            validate(routing)
+            validate(app.settings.routing.value)
             connect { report(TunnelState.Connecting(it)) }
             report(TunnelState.Connecting(Step.VPN))
-            establish(routing)
+            establish()
             connectedSince = System.currentTimeMillis()
             report(connectedState())
             supervise()
@@ -209,7 +226,12 @@ class TunnelService : VpnService() {
     /** Runs assets/cloudshell-setup.sh in Cloud Shell and returns the server password it reports. */
     private suspend fun setUpServer(environment: CloudShellApi.Environment, token: String): String {
         val template = assets.open("cloudshell-setup.sh").use { it.readBytes().decodeToString() }
-        val script = RemoteSetup.render(template, BuildConfig.TUNNIX_VERSION, app.credentials.customPassword())
+        val script = RemoteSetup.render(
+            template,
+            BuildConfig.TUNNIX_VERSION,
+            BuildConfig.TUNNIX_LINUX_SHA256,
+            app.credentials.customPassword(),
+        )
         var reported: String? = null
         val status = withTimeoutOrNull(SETUP_TIMEOUT_MS) {
             CloudShellSsh(app.http).run(environment, token, script) { line ->
@@ -258,11 +280,11 @@ class TunnelService : VpnService() {
     /** The address traffic leaves Cloud Shell from, fetched through tunnix; null when nothing comes back. */
     private suspend fun probe(): String? = withContext(Dispatchers.IO) {
         val http = app.http.newBuilder()
-            .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(InetAddress.getLoopbackAddress(), client.port)))
+            .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(Networks.LOOPBACK, client.port)))
             .callTimeout(15, TimeUnit.SECONDS)
             .build()
-        // Plain HTTP on purpose, as tunnix-up does: proving the tunnel needs no TLS.
-        val request = Request.Builder().url("http://ifconfig.me/ip").header("User-Agent", "curl/8.7.1").build()
+        // HTTPS: the app targets Android 9+, where cleartext requests are refused before they're sent.
+        val request = Request.Builder().url("https://ifconfig.me/ip").header("User-Agent", "curl/8.7.1").build()
         repeat(8) { attempt ->
             try {
                 http.newCall(request).execute().use { response ->
@@ -278,14 +300,14 @@ class TunnelService : VpnService() {
         null
     }
 
-    private suspend fun establish(routing: Routing) = vpnLock.withLock {
+    /**
+     * Builds the VPN interface from the settings as they are now and moves hev onto it. The new
+     * rules take effect with the new interface; a failure before the swap leaves the old one working.
+     */
+    private fun establish() {
+        val routing = app.settings.routing.value
+        validate(routing)
         val next = routing.policy()
-        policy = next
-        val active = router ?: Router({ client.port }, { policy }, fakeIps, directIps, DnsHandler({ policy }, fakeIps, directIps, SystemDns()))
-            .also {
-                it.start()
-                router = it
-            }
         val routes = next.routes()
         val ipv6 = routes.any { it.isIpv6 }
         val builder = Builder()
@@ -293,23 +315,48 @@ class TunnelService : VpnService() {
             .setMtu(MTU)
             .addAddress(Networks.TUN_ADDRESS, 30)
             .addDnsServer(Networks.DNS_ADDRESS)
-            // Metered only when the network underneath is.
+            // Inherits the network underneath: metered only when that is.
             .setMetered(false)
             .setConfigureIntent(
                 PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE),
             )
-        if (ipv6) builder.addAddress(Networks.TUN_ADDRESS6, 126)
+        if (ipv6) {
+            builder.addAddress(Networks.TUN_ADDRESS6, 126)
+        } else {
+            // Without this Android blocks IPv6 for the apps in the VPN instead of letting it go direct.
+            builder.allowFamily(OsConstants.AF_INET6)
+        }
         routes.forEach { builder.addRoute(it.addressText, it.prefix) }
         applyApps(builder, routing)
-        val fd = builder.establish() ?: throw TunnelException(Problem.VPN, getString(R.string.error_vpn_refused))
-        // The new interface is live now; move hev over to it and let the old one go.
-        stopHev()
-        closeTun()
-        tun = fd
-        val log = File(cacheDir, "hev.log").apply { delete() }
-        val config = File(cacheDir, "hev.yaml").apply { writeText(Hev.config(active.port, ipv6, MTU, log)) }
-        if (!Hev.start(config, fd.fd)) throw TunnelException(Problem.VPN, getString(R.string.error_hev))
-        hevRunning = true
+        synchronized(this) {
+            if (closed) throw CancellationException("disconnecting")
+            val fd = builder.establish() ?: throw TunnelException(Problem.VPN, getString(R.string.error_vpn_refused))
+            // The new interface is live, so its rules apply from now on, and addresses remembered
+            // as direct under the old ones no longer count.
+            policy = next
+            directIps.clear()
+            val active = router ?: Router(
+                tunnixPort = { client.port },
+                policy = { policy },
+                fakeIps = fakeIps,
+                directIps = directIps,
+                dns = DnsHandler({ policy }, fakeIps, directIps, SystemDns(), TunnelDns { client.port }),
+                username = routerUser,
+                password = routerPassword,
+            ).also {
+                it.start()
+                router = it
+            }
+            stopHev()
+            closeTun()
+            tun = fd
+            val log = File(cacheDir, "hev.log").apply { delete() }
+            val config = File(cacheDir, "hev.yaml").apply {
+                writeText(Hev.config(active.port, routerUser, routerPassword, ipv6, MTU, log))
+            }
+            if (!Hev.start(config, fd.fd)) throw TunnelException(Problem.VPN, getString(R.string.error_hev))
+            hevRunning = true
+        }
         TunnelStatus.setApplied(routing)
         EventLog.info(TAG, "VPN up: ${routes.size} routes, apps ${routing.appMode.name.lowercase()}, destinations ${routing.destinationMode.name.lowercase()}")
     }
@@ -345,52 +392,88 @@ class TunnelService : VpnService() {
         }
     }
 
-    /** Applies changed app or site settings to the running VPN without rebuilding the tunnel. */
-    private suspend fun reload() {
-        if (tun == null) return // Still connecting; the VPN will use the latest settings when it goes up.
-        val routing = app.settings.routing.value
-        try {
-            validate(routing)
-            establish(routing)
-        } catch (e: TunnelException) {
-            EventLog.warn(TAG, "Couldn't apply the new settings: ${e.message}")
+    /** Keeps the tunnel alive until stopped: each event is handled to completion before the next. */
+    private suspend fun supervise() = coroutineScope {
+        while (true) {
+            val exited = async { client.awaitExit() }
+            val event = withTimeoutOrNull(COOKIE_CHECK_MS) {
+                select<Event> {
+                    exited.onAwait { Event.Exited(it) }
+                    reloads.onReceive { Event.Reload }
+                }
+            } ?: Event.CookieCheck
+            if (event !is Event.Exited) exited.cancel()
+            when (event) {
+                is Event.Exited -> rebuild(getString(R.string.reason_tunnix_exited, event.code))
+                Event.Reload -> applyRouting()
+                Event.CookieCheck -> renewCookie()
+            }
         }
     }
 
-    /** Keeps the tunnel alive until stopped; throws when it can't be rebuilt. */
-    private suspend fun supervise() {
+    private sealed interface Event {
+        data class Exited(val code: Int) : Event
+
+        data object Reload : Event
+
+        data object CookieCheck : Event
+    }
+
+    /** Rebuilds the tunnel behind the VPN, retrying until it works or the user disconnects. */
+    private suspend fun rebuild(reason: String) {
+        EventLog.warn(TAG, reason)
+        var attempt = 0
         while (true) {
-            val reason = watchClient()
-            EventLog.warn(TAG, reason)
-            var attempt = 0
-            while (true) {
-                attempt++
-                report(TunnelState.Reconnecting(reason, attempt))
-                try {
-                    connect {}
-                    break
-                } catch (e: TunnelException) {
-                    if (!e.problem.retryable) throw e
-                    EventLog.warn(TAG, "Reconnecting failed (attempt $attempt): ${e.message}")
-                    // Wait, but try again at once when the phone changes networks.
-                    withTimeoutOrNull(retryDelay(attempt)) { networkChanges.receive() }
+            attempt++
+            report(TunnelState.Reconnecting(reason, attempt))
+            try {
+                connect {}
+                report(connectedState())
+                return
+            } catch (e: TunnelException) {
+                if (!e.problem.retryable) {
+                    blockUntilRetry(e)
+                    attempt = 0
+                    continue
+                }
+                EventLog.warn(TAG, "Reconnecting failed (attempt $attempt): ${e.message}")
+                // Wait, but try again at once when the phone changes networks or the user asks.
+                withTimeoutOrNull(retryDelay(attempt)) {
+                    select<Unit> {
+                        networkChanges.onReceive {}
+                        retries.onReceive {}
+                    }
                 }
             }
-            report(connectedState())
         }
     }
 
-    /** Returns when tunnix exits, renewing the cookie meanwhile. */
-    private suspend fun watchClient(): String = coroutineScope {
-        val renewal = launch {
-            while (true) {
-                delay(COOKIE_CHECK_MS)
-                renewCookie()
+    /** Applies changed app or site settings to the running VPN without rebuilding the tunnel. */
+    private suspend fun applyRouting() {
+        while (true) {
+            try {
+                establish()
+                return
+            } catch (e: TunnelException) {
+                if (hevRunning) {
+                    // It failed before the swap: the VPN still runs on the previous settings.
+                    EventLog.warn(TAG, "Couldn't apply the new settings: ${e.message}")
+                    return
+                }
+                blockUntilRetry(e)
             }
         }
-        val code = client.awaitExit()
-        renewal.cancel()
-        getString(R.string.reason_tunnix_exited, code)
+    }
+
+    /**
+     * Keeps the VPN up, so what was meant for the tunnel is cut off rather than sent out directly,
+     * until the user asks to try again; disconnecting cancels this.
+     */
+    private suspend fun blockUntilRetry(e: TunnelException) {
+        EventLog.error(TAG, e.message.orEmpty(), e.cause)
+        retries.tryReceive() // A request from before this failure isn't an answer to it.
+        report(TunnelState.Failed(e.problem, e.message.orEmpty(), e.link, blocking = true))
+        retries.receive()
     }
 
     private suspend fun renewCookie() {
@@ -421,16 +504,18 @@ class TunnelService : VpnService() {
         networkCallback = callback
     }
 
-    @Synchronized
     private fun teardown() {
+        synchronized(this) {
+            closed = true
+            stopHev()
+            closeTun()
+            router?.close()
+            router = null
+        }
         networkCallback?.let { callback ->
             runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(callback) }
         }
         networkCallback = null
-        stopHev()
-        closeTun()
-        router?.close()
-        router = null
         client.stop()
         TunnelStatus.setApplied(null)
         cloudShell = null
@@ -460,7 +545,8 @@ class TunnelService : VpnService() {
         is TunnelState.Connecting -> getString(stepLabel(state.step))
         is TunnelState.Connected -> getString(R.string.status_connected_via, state.exitIp)
         is TunnelState.Reconnecting -> getString(R.string.status_reconnecting)
-        else -> getString(R.string.status_connecting)
+        is TunnelState.Failed -> getString(if (state.blocking) R.string.status_blocked_notification else R.string.status_failed)
+        TunnelState.Off -> getString(R.string.status_connecting)
     }
 
     private fun goForeground(text: String) {
@@ -488,5 +574,8 @@ class TunnelService : VpnService() {
         private val IP = Regex("[0-9a-fA-F:.]+")
 
         fun intent(context: Context, action: String): Intent = Intent(context, TunnelService::class.java).setAction(action)
+
+        private fun randomHex(bytes: Int): String =
+            ByteArray(bytes).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     }
 }

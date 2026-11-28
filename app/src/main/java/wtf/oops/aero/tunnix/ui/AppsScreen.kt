@@ -44,8 +44,10 @@ fun AppsScreen() {
     var showSystem by rememberSaveable { mutableStateOf(false) }
     val resumed = resumeCount()
     val permissionMissing = remember(resumed) { Device.installedAppsPermissionMissing(context) }
-    // Reloaded when HyperOS's app-list permission changes, since it decides what the list holds.
-    val apps by produceState<List<InstalledApp>?>(null, permissionMissing) { value = InstalledApps.load(context) }
+    // Reloaded on every return to the screen (an app may have been installed meanwhile), keeping the
+    // old list on screen until the new one is ready.
+    var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
+    LaunchedEffect(resumed) { apps = InstalledApps.load(context) }
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     LazyColumn(

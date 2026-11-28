@@ -56,7 +56,14 @@ that password on the server too, so other devices then need it as well.
   from QUIC to TCP, but voice and video calls and many games won't work through the tunnel. Leave
   those apps out.
 - **Private DNS set to a provider** (Settings › Network › Private DNS) sends lookups past the VPN, so
-  site rules can't work; address ranges still do. The app warns about this.
+  site rules can't work; address ranges still do. The app warns about this. The same goes for apps
+  that do their own DNS over HTTPS: with "Only these" sites, such an app reaches a chosen site
+  directly. Matching sites by the name in each TLS connection would close that gap; it's not done yet.
+- **If the tunnel breaks after connecting**, the VPN stays on and the chosen apps and sites are cut
+  off rather than going out around it, until it reconnects or you disconnect.
+- **tunnix's local proxy has no password.** The app's own router only serves hev (it logs in with a
+  per-session password), but tunnix's port on the phone takes any local app that finds it. tunnix
+  has no option for local proxy credentials yet.
 - **arm64 phones only** (every HyperOS phone is).
 - Cloud Shell sessions end after a while without use and are capped weekly. The app restarts Cloud
   Shell when it has to, but not past Google's limits.

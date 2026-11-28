@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -7,7 +9,9 @@ plugins {
 val runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInt()
 val commit = (System.getenv("APP_COMMIT") ?: "local").take(7)
 val tunnixVersion = providers.gradleProperty("tunnix.version").get()
+val tunnixLinuxSha256 = providers.gradleProperty("tunnix.linuxSha256").get()
 val hevVersion = providers.gradleProperty("hev.version").get()
+val hevSha256 = providers.gradleProperty("hev.sha256").get()
 
 android {
     namespace = "wtf.oops.aero.tunnix"
@@ -26,6 +30,7 @@ android {
         versionName = "0.1.$runNumber"
         buildConfigField("String", "GIT_SHA", "\"$commit\"")
         buildConfigField("String", "TUNNIX_VERSION", "\"$tunnixVersion\"")
+        buildConfigField("String", "TUNNIX_LINUX_SHA256", "\"$tunnixLinuxSha256\"")
         buildConfigField("String", "HEV_VERSION", "\"$hevVersion\"")
         // Xiaomi phones running HyperOS are all arm64, and the tunnix binary is built for it alone.
         ndk { abiFilters += "arm64-v8a" }
@@ -71,15 +76,17 @@ android {
 }
 
 // The native pieces come from scripts rather than Gradle. A release APK without them would install
-// fine and then fail to connect, so name the missing piece instead.
-val nativeInputs = listOf(
-    file("src/main/jniLibs/arm64-v8a/libtunnix.so") to "scripts/build-tunnix.sh",
-    file("libs/hev-socks5-tunnel.aar") to "scripts/fetch-hev.sh",
-)
+// fine and then fail to connect, so name the missing piece instead; and a cached hev library left
+// from another pin must not be packaged under this one's version.
+val tunnixBinary = file("src/main/jniLibs/arm64-v8a/libtunnix.so")
+val hevAar = file("libs/hev-socks5-tunnel.aar")
 tasks.matching { it.name == "preReleaseBuild" }.configureEach {
     doFirst {
-        nativeInputs.forEach { (input, script) ->
-            if (!input.exists()) throw GradleException("${input.path} is missing: run $script first")
+        if (!tunnixBinary.exists()) throw GradleException("${tunnixBinary.path} is missing: run scripts/build-tunnix.sh first")
+        if (!hevAar.exists()) throw GradleException("${hevAar.path} is missing: run scripts/fetch-hev.sh first")
+        val digest = MessageDigest.getInstance("SHA-256").digest(hevAar.readBytes()).joinToString("") { "%02x".format(it) }
+        if (digest != hevSha256) {
+            throw GradleException("${hevAar.path} isn't hev-socks5-tunnel $hevVersion (its SHA-256 differs from hev.sha256): run scripts/fetch-hev.sh")
         }
     }
 }

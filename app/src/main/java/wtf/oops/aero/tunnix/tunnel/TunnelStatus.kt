@@ -30,7 +30,12 @@ sealed interface TunnelState {
     /** The VPN stays up (so nothing leaks around it) while the tunnel behind it is rebuilt. */
     data class Reconnecting(val reason: String, val attempt: Int) : TunnelState
 
-    data class Failed(val problem: Problem, val message: String, val link: String? = null) : TunnelState
+    /**
+     * With [blocking], the tunnel broke after the VPN was up and the VPN stays on: what was meant
+     * for the tunnel is cut off rather than sent out directly, until a retry works or the user
+     * disconnects. Without it, connecting failed before the VPN went up.
+     */
+    data class Failed(val problem: Problem, val message: String, val link: String? = null, val blocking: Boolean = false) : TunnelState
 }
 
 /** Why connecting failed, which decides what the app offers to do about it. */

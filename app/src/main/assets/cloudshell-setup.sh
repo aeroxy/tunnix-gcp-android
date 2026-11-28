@@ -7,6 +7,7 @@
 set -euo pipefail
 
 want='@TUNNIX_VERSION@'
+want_sha256='@TUNNIX_LINUX_SHA256@' # of the release's tunnix_linux_x86_64.zip
 port='@PORT@'
 custom_line_b64='@CUSTOM_LINE_B64@'   # empty: keep the password the server already has
 default_line_b64='@DEFAULT_LINE_B64@' # for a server that has none yet
@@ -47,7 +48,9 @@ set_server_password() {
   mv config.toml.new config.toml
 }
 
+# A config change that didn't reach a healthy restart yet (the run was cut off) still needs one.
 restart=0
+if [ -e .restart-pending ]; then restart=1; fi
 
 # 1. The binary.
 have=''
@@ -56,6 +59,11 @@ if [ -z "$have" ] || older "$have" "$want"; then
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   curl -fsSL -o "$tmp/tunnix.zip" "https://github.com/aeroxy/tunnix/releases/download/$want/tunnix_linux_x86_64.zip"
+  got_sha256=$(sha256sum "$tmp/tunnix.zip" | awk '{ print $1 }')
+  if [ "$got_sha256" != "$want_sha256" ]; then
+    echo "error: the downloaded tunnix $want does not match the checksum the app expects"
+    exit 1
+  fi
   unzip -q -o "$tmp/tunnix.zip" -d "$tmp/out"
   got=$(version_of "$tmp/out/tunnix" || true)
   if [ "$got" != "$want" ]; then
@@ -63,6 +71,7 @@ if [ -z "$have" ] || older "$have" "$want"; then
     exit 1
   fi
   if [ -x ./tunnix ]; then cp -p ./tunnix "./tunnix.bak-${have:-unknown}"; fi
+  touch .restart-pending
   install -m 755 "$tmp/out/tunnix" ./tunnix
   echo "server binary: ${have:-none} -> $want"
   restart=1
@@ -81,6 +90,7 @@ if [ ! -f config.toml ]; then
   echo "created config.toml"
   restart=1
 elif [ "$(server_password_line || true)" != "$line" ]; then
+  touch .restart-pending
   set_server_password "$line"
   echo "set the server password"
   restart=1
@@ -117,6 +127,7 @@ if [ "$restart" = 1 ] || ! pgrep -x tunnix > /dev/null || ! healthy; then
     tail -n 20 tunnix.log 2> /dev/null || true
     exit 1
   fi
+  rm -f .restart-pending
   echo "server $(version_of ./tunnix) started"
 else
   echo "server $(version_of ./tunnix) already running"

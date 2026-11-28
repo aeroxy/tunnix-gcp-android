@@ -15,6 +15,7 @@ import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -42,10 +43,11 @@ class CredentialStore(context: Context) {
     @Synchronized
     fun save(adcJson: String, user: AuthorizedUser, email: String?) {
         write(adcFile, box.seal(adcJson.toByteArray()))
-        prefs.edit {
+        // The email belongs to this sign-in only: readAccount() drops it when the fingerprint doesn't
+        // match the stored file, as after a crash between these two writes.
+        prefs.edit(commit = true) {
             putString(KEY_EMAIL, email)
-            putString(KEY_CLIENT_ID, user.clientId)
-            putString(KEY_QUOTA_PROJECT, user.quotaProjectId)
+            putString(KEY_FINGERPRINT, fingerprint(user))
         }
         _account.value = Account(email, user.clientId, user.quotaProjectId)
     }
@@ -75,10 +77,14 @@ class CredentialStore(context: Context) {
     }
 
     private fun readAccount(): Account? {
-        if (!adcFile.exists()) return null
-        val clientId = prefs.getString(KEY_CLIENT_ID, null) ?: return null
-        return Account(prefs.getString(KEY_EMAIL, null), clientId, prefs.getString(KEY_QUOTA_PROJECT, null))
+        val user = user() ?: return null
+        val email = prefs.getString(KEY_EMAIL, null).takeIf { prefs.getString(KEY_FINGERPRINT, null) == fingerprint(user) }
+        return Account(email, user.clientId, user.quotaProjectId)
     }
+
+    /** Tells sign-ins apart (they all share gcloud's client ID) without keeping anything secret. */
+    private fun fingerprint(user: AuthorizedUser): String =
+        MessageDigest.getInstance("SHA-256").digest(user.refreshToken.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 
     private fun read(file: File): String? {
         if (!file.exists()) return null
@@ -102,8 +108,7 @@ class CredentialStore(context: Context) {
     private companion object {
         const val TAG = "credentials"
         const val KEY_EMAIL = "email"
-        const val KEY_CLIENT_ID = "client_id"
-        const val KEY_QUOTA_PROJECT = "quota_project"
+        const val KEY_FINGERPRINT = "fingerprint"
     }
 }
 

@@ -18,11 +18,13 @@ if [ -f "$out" ] && verify "$out"; then
   exit 0
 fi
 mkdir -p "$(dirname "$out")"
-curl -fsSL -o "$out.tmp" "https://github.com/heiher/hev-socks5-tunnel/releases/download/$version/hev-socks5-tunnel.aar"
-if ! verify "$out.tmp"; then
-  rm -f "$out.tmp"
+# A download of its own, published only once its hash matches.
+partial=$(mktemp "$out.XXXXXX")
+trap 'rm -f "$partial"' EXIT
+curl -fsSL -o "$partial" "https://github.com/heiher/hev-socks5-tunnel/releases/download/$version/hev-socks5-tunnel.aar"
+if ! verify "$partial"; then
   echo "hev-socks5-tunnel $version does not match hev.sha256 in gradle.properties" >&2
   exit 1
 fi
-mv "$out.tmp" "$out"
+mv "$partial" "$out"
 echo "downloaded $out (hev-socks5-tunnel $version)"

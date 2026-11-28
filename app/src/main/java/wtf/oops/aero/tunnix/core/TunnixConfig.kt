@@ -11,7 +11,7 @@ object TunnixConfig {
         appendLine("[client]")
         appendLine("server_url = ${Toml.string(serverUrl)}")
         appendLine("password = ${Toml.string(password)}")
-        appendLine("local_addr = ${Toml.string("127.0.0.1:$localPort")}")
+        appendLine("local_addr = ${Toml.string("${Networks.LOOPBACK_TEXT}:$localPort")}")
         // The app restarts tunnix itself after bringing Cloud Shell back, so a dead server should
         // make tunnix exit rather than retry forever.
         appendLine("max_reconnect_attempts = 3")

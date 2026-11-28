@@ -41,18 +41,27 @@ fun NetworkEditorPage(onBack: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var chosenPrefix by rememberSaveable { mutableIntStateOf(32) }
 
-    // "a.b.c.d/n" typed in full sets the size too.
+    // "a.b.c.d/n" typed in full sets the size too; a size that isn't a number in range is an error,
+    // never quietly replaced by another one.
     val slash = text.indexOf('/')
     val addressPart = (if (slash >= 0) text.substring(0, slash) else text).trim()
-    val typedPrefix = if (slash >= 0) text.substring(slash + 1).trim().toIntOrNull() else null
     val raw = remember(addressPart) { Cidr.parseAddress(addressPart) }
     val bits = (raw?.size ?: 4) * 8
+    val typedPrefix = if (slash >= 0) text.substring(slash + 1).trim().toIntOrNull()?.takeIf { it in 0..bits } else null
+    val badPrefix = slash >= 0 && typedPrefix == null
     val prefix = (typedPrefix ?: chosenPrefix).coerceIn(0, bits)
-    val network = raw?.let { Cidr.of(it, prefix) }
+    val network = raw?.takeIf { !badPrefix }?.let { Cidr.of(it, prefix) }
+    val invalid = (addressPart.isNotEmpty() && raw == null) || badPrefix
 
-    // A new kind of address starts as just that one address, the smallest range there is.
-    LaunchedEffect(raw?.size) {
-        if (raw != null && typedPrefix == null) chosenPrefix = raw.size * 8
+    // A new kind of address (IPv4 or IPv6) starts as just that one address, the smallest range there
+    // is. The family is saved too, so a restored editor (after rotating) keeps the chosen size.
+    var family by rememberSaveable { mutableIntStateOf(0) }
+    val size = raw?.size ?: 0
+    LaunchedEffect(size) {
+        if (size != 0 && size != family) {
+            family = size
+            chosenPrefix = size * 8
+        }
     }
 
     PageScaffold(title = stringResource(R.string.network_title), onBack = onBack) { padding ->
@@ -67,9 +76,13 @@ fun NetworkEditorPage(onBack: () -> Unit) {
                 label = { Text(stringResource(R.string.network_address)) },
                 placeholder = { Text(stringResource(R.string.network_address_hint)) },
                 singleLine = true,
-                isError = addressPart.isNotEmpty() && raw == null,
-                supportingText = if (addressPart.isNotEmpty() && raw == null) {
-                    { Text(stringResource(R.string.network_invalid)) }
+                isError = invalid,
+                supportingText = if (invalid) {
+                    {
+                        Text(
+                            if (badPrefix) stringResource(R.string.network_invalid_prefix, bits) else stringResource(R.string.network_invalid),
+                        )
+                    }
                 } else {
                     null
                 },

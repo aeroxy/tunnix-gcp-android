@@ -16,6 +16,9 @@
     <string name="status_connected_via">Connected. Traffic leaves from %1$s</string>
     <string name="status_reconnecting">Reconnecting…</string>
     <string name="status_failed">Couldn\'t connect</string>
+    <string name="status_blocked">Tunnel down</string>
+    <string name="status_blocked_body">Tunnix is still on, so the apps and sites you chose for the tunnel stay cut off instead of connecting without it. Fix the problem and try again, or disconnect to use them without the tunnel.</string>
+    <string name="status_blocked_notification">Tunnel down: chosen apps are cut off. Tap to fix.</string>
     <string name="action_connect">Connect</string>
     <string name="action_disconnect">Disconnect</string>
     <string name="detail_exit_ip">Exit address</string>
@@ -156,6 +159,8 @@
     <string name="website_placeholder_keyword">google</string>
     <string name="website_invalid">That isn\'t a website name. For an IP address, add an address range instead.</string>
     <string name="website_matches">What this covers</string>
+    <string name="website_covered">Covered</string>
+    <string name="website_not_covered">Not covered</string>
     <string name="action_add">Add</string>
     <string name="action_cancel">Cancel</string>
 
@@ -164,6 +169,7 @@
     <string name="network_address">IP address</string>
     <string name="network_address_hint">For example 192.168.1.0 or 2001:db8::</string>
     <string name="network_invalid">Type an IPv4 address like 192.168.1.0 or an IPv6 one like 2001:db8::</string>
+    <string name="network_invalid_prefix">After the /, put a number from 0 to %1$d, or leave it out and use the slider.</string>
     <string name="network_size">How big is the range?</string>
     <string name="network_bits">The first %1$d of %2$d bits are fixed; the rest can be anything.</string>
     <string name="network_from_to">From %1$s\nto %2$s</string>

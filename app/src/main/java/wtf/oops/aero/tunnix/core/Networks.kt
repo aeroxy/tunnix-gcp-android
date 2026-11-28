@@ -1,5 +1,7 @@
 package wtf.oops.aero.tunnix.core
 
+import java.net.InetAddress
+
 /** Address blocks the app gives meaning to. */
 object Networks {
     /**
@@ -8,6 +10,13 @@ object Networks {
      * the internet.
      */
     val FAKE = cidr("198.18.0.0/15")
+
+    /**
+     * 127.0.0.1, where tunnix and the router listen and hev connects. Not
+     * InetAddress.getLoopbackAddress(), which is ::1 on Android.
+     */
+    val LOOPBACK: InetAddress = InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1))
+    const val LOOPBACK_TEXT = "127.0.0.1"
 
     /** The VPN interface. The phone's side is .1; the app answers DNS queries sent to .2. */
     const val TUN_ADDRESS = "172.19.0.1"
@@ -22,6 +31,12 @@ object Networks {
 
     /** Every IPv6 address in use on the internet; the rest is local or reserved. */
     val GLOBAL_V6 = cidr("2000::/3")
+
+    /**
+     * The IPv6 addresses that can lead to the internet: the global block, plus the NAT64 prefixes
+     * (RFC 6052, RFC 8215) through which IPv6-only networks reach IPv4 servers.
+     */
+    val INTERNET_V6 = listOf(GLOBAL_V6, cidr("64:ff9b::/96"), cidr("64:ff9b:1::/48"))
 
     /** IPv4 addresses that never lead to the internet, kept off the tunnel by "keep local network direct". */
     val LOCAL_V4 = listOf(

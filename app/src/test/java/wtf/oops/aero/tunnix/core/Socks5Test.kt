@@ -48,6 +48,32 @@ class Socks5Test {
     }
 
     @Test
+    fun connectsAsAClient() {
+        // What tunnix answers: no-auth chosen, then success with an IPv4 bound address.
+        val server = byteArrayOf(5, 0) + byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0)
+        val sent = java.io.ByteArrayOutputStream()
+        val reply = Socks5.connect(stream(server), sent, Target.Host("example.com", 443))
+        assertEquals(Socks5.REP_SUCCEEDED, reply)
+        assertArrayEquals(byteArrayOf(5, 1, 0) + byteArrayOf(5, 1, 0) + Socks5.encodeTarget(Target.Host("example.com", 443)), sent.toByteArray())
+    }
+
+    @Test(expected = java.io.IOException::class)
+    fun aServerWantingAPasswordIsRefused() {
+        Socks5.connect(stream(byteArrayOf(5, 2)), java.io.ByteArrayOutputStream(), Target.Host("example.com", 443))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun aNameTooLongToFrameIsRefused() {
+        Socks5.encodeDatagram(Target.Host("a".repeat(249), 53), byteArrayOf(1))
+    }
+
+    @Test
+    fun theLongestFramableNameStillWorks() {
+        val target = Target.Host("a".repeat(248), 53)
+        assertEquals(target, Socks5.readDatagram(stream(Socks5.encodeDatagram(target, byteArrayOf(1))))!!.target)
+    }
+
+    @Test
     fun aReplyIsTenBytes() {
         assertArrayEquals(byteArrayOf(5, 4, 0, 1, 0, 0, 0, 0, 0, 0), Socks5.reply(Socks5.REP_HOST_UNREACHABLE))
     }

@@ -51,17 +51,24 @@ class RoutePolicy(
      */
     val directAnswersEnterVpn: Boolean get() = mode != DestinationMode.ONLY
 
+    /**
+     * Whether a name bound for the tunnel has to be resolved on the phone first, to see if its
+     * address falls in an excluded range: a name can't be checked against address ranges otherwise.
+     * Only when the person excluded ranges, since the lookup shows the name to the local resolver.
+     */
+    val resolvesNamesForRanges: Boolean get() = mode == DestinationMode.EXCEPT && networks.isNotEmpty()
+
     /** The blocks to route into the VPN, both IP versions, with none inside another. */
     fun routes(): List<Cidr> {
         val (v6, v4) = networks.partition { it.isIpv6 }
         val local4 = if (keepLocalDirect) Networks.LOCAL_V4 else emptyList()
-        // Keeping local IPv6 direct means routing only the global block: the same thing in 1 route
-        // instead of the ~130 the exclusion would split ::/0 into.
-        val all6 = if (keepLocalDirect) Networks.GLOBAL_V6 else Networks.ALL_V6
+        // Keeping local IPv6 direct means routing only what can reach the internet: the same thing
+        // in 3 routes instead of the ~130 the exclusion would split ::/0 into.
+        val all6 = if (keepLocalDirect) Networks.INTERNET_V6 else listOf(Networks.ALL_V6)
         val routes = when (mode) {
             DestinationMode.ALL -> Networks.ALL_V4.exclude(local4) + all6
             DestinationMode.ONLY -> listOf(Networks.FAKE) + v4 + v6
-            DestinationMode.EXCEPT -> Networks.ALL_V4.exclude(v4 + local4) + all6.exclude(v6) + Networks.FAKE
+            DestinationMode.EXCEPT -> Networks.ALL_V4.exclude(v4 + local4) + all6.flatMap { it.exclude(v6) } + Networks.FAKE
         }
         return minimal(routes + Networks.DNS)
     }

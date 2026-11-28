@@ -43,6 +43,8 @@ class RoutePolicyTest {
         assertEquals(Route.DIRECT, except.routeAddress(ip("203.0.113.9")))
         assertEquals(Route.TUNNEL, except.routeAddress(ip("8.8.8.8")))
         assertTrue(except.directAnswersEnterVpn)
+        assertTrue(except.resolvesNamesForRanges)
+        assertFalse(RoutePolicy(DestinationMode.EXCEPT, listOf(youtube), emptyList(), true).resolvesNamesForRanges)
     }
 
     @Test
@@ -60,6 +62,9 @@ class RoutePolicyTest {
         assertFalse(routes.any { ip("192.168.1.1") in it })
         assertFalse(routes.any { ip("10.1.2.3") in it })
         assertTrue(routes.any { it.toString() == "2000::/3" })
+        // IPv6-only networks reach IPv4 servers through NAT64 addresses, outside 2000::/3.
+        assertTrue(routes.any { ip("64:ff9b::808:808") in it })
+        assertFalse(routes.any { ip("fe80::1") in it })
         // Without the local exception it is just everything (plus nothing nested inside it).
         assertEquals(listOf("0.0.0.0/0", "::/0"), policy(DestinationMode.ALL, keepLocal = false).routes().map { it.toString() })
     }
