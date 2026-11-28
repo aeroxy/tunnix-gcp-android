@@ -453,6 +453,8 @@ class TunnelService : VpnService() {
         while (true) {
             try {
                 establish()
+                // Also clears a "tunnel down" left by an earlier attempt that broke forwarding.
+                report(connectedState())
                 return
             } catch (e: TunnelException) {
                 if (hevRunning) {

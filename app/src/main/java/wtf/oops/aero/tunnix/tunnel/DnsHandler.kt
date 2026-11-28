@@ -45,9 +45,10 @@ class DnsHandler(
                 }
                 // An excluded address range can only be matched against the real address.
                 local.query(query) { answer ->
-                    val addresses = answer?.let(Dns::answers).orEmpty()
-                    if (answer != null && addresses.any { (address, _) -> current.routeAddress(address) == Route.DIRECT }) {
-                        remember(answer, generation)
+                    val direct = answer?.let(Dns::answers).orEmpty().filter { (address, _) -> current.routeAddress(address) == Route.DIRECT }
+                    if (answer != null && direct.isNotEmpty()) {
+                        // Only those addresses go direct; the others in the answer still follow the rules.
+                        direct.forEach { (address, ttl) -> directIps.add(address, ttl, generation) }
                         respond(Dns.withId(answer, question.id))
                     } else {
                         respond(fakeAnswer(query, question))
