@@ -10,8 +10,11 @@ on:
 permissions:
   contents: read
 
+# Every comment starts this workflow, the review bots' included. Only /build comments share a group
+# (a newer build replaces an older one); any other comment gets a group of its own, so it can't cancel
+# a build in progress.
 concurrency:
-  group: build-apk-${{ github.event.issue.number }}
+  group: ${{ startsWith(github.event.comment.body, '/build') && format('build-apk-{0}', github.event.issue.number) || format('comment-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
