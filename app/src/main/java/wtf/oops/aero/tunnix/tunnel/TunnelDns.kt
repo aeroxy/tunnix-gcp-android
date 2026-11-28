@@ -22,9 +22,11 @@ import java.util.concurrent.TimeUnit
  */
 class TunnelDns(private val tunnixPort: () -> Int) : DnsUpstream {
     // Bounded both ways: if tunnix stalls, a flood of lookups fails fast instead of piling up threads.
-    private val executor = ThreadPoolExecutor(0, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32)) {
+    // Four workers run side by side (a pool with no core threads would run one until the queue
+    // filled), and they exit after half a minute idle.
+    private val executor = ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32)) {
         Thread(it, "tunnel-dns").apply { isDaemon = true }
-    }
+    }.apply { allowCoreThreadTimeOut(true) }
 
     override fun query(packet: ByteArray, answer: (ByteArray?) -> Unit) {
         try {
