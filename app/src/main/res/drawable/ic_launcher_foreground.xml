@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A tunnel mouth with a road running into it; drawn inside the adaptive icon's 66 dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M30,76 L30,54 A24,24 0 0,1 78,54 L78,76 L68,76 L68,54 A14,14 0 0,0 40,54 L40,76 Z" />
+    <path
+        android:fillColor="#B3FFFFFF"
+        android:pathData="M52,58 L56,58 L57,64 L51,64 Z M50.5,67 L57.5,67 L58.5,75 L49.5,75 Z" />
+</vector>

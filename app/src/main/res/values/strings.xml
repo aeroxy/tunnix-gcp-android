@@ -1,0 +1,250 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tunnix</string>
+
+    <!-- Tabs -->
+    <string name="tab_connect">Connect</string>
+    <string name="tab_apps">Apps</string>
+    <string name="tab_sites">Sites</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- Status -->
+    <string name="status_off">Not connected</string>
+    <string name="status_off_hint">Tap to send your traffic through your Google Cloud Shell.</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_connected_via">Connected. Traffic leaves from %1$s</string>
+    <string name="status_reconnecting">Reconnecting…</string>
+    <string name="status_failed">Couldn\'t connect</string>
+    <string name="action_connect">Connect</string>
+    <string name="action_disconnect">Disconnect</string>
+    <string name="detail_exit_ip">Exit address</string>
+    <string name="detail_cloud_shell">Cloud Shell</string>
+    <string name="detail_since">Connected since</string>
+    <string name="reconnect_attempt">Attempt %1$d. Apps can\'t reach the tunnel until it\'s back; nothing goes around it.</string>
+    <string name="reason_tunnix_exited">The tunnel to Cloud Shell stopped (tunnix exited with code %1$d)</string>
+
+    <!-- Connecting steps -->
+    <string name="step_sign_in">Signing in to Google</string>
+    <string name="step_cloud_shell">Starting Cloud Shell</string>
+    <string name="step_server">Preparing the tunnix server</string>
+    <string name="step_authorize">Authorizing the connection</string>
+    <string name="step_client">Starting the tunnel</string>
+    <string name="step_vpn">Turning on the VPN</string>
+
+    <!-- Errors the VPN service reports -->
+    <string name="error_no_credentials">Add your Google sign-in (application_default_credentials.json) first.</string>
+    <string name="error_no_apps">You chose \"Only these apps\" but picked none. Pick at least one app, or let all apps use the tunnel.</string>
+    <string name="error_no_destinations">You chose \"Only these sites\" but added none. Add at least one site or address, or send everything through the tunnel.</string>
+    <string name="error_web_host">Cloud Shell\'s web address didn\'t accept the connection. Try again in a minute.</string>
+    <string name="error_no_traffic">The tunnel started but no traffic gets through. The log has details.</string>
+    <string name="error_client_start">The tunnel program didn\'t start. The log has details.</string>
+    <string name="error_setup_timeout">Setting up the server in Cloud Shell took too long.</string>
+    <string name="error_setup_failed">Setting up the tunnix server in Cloud Shell failed (exit code %1$d). The log has details.</string>
+    <string name="error_setup_no_password">The Cloud Shell setup didn\'t report the server password.</string>
+    <string name="error_vpn_refused">Android didn\'t let Tunnix turn on the VPN. Another VPN app may be set to always on.</string>
+    <string name="error_hev">The VPN couldn\'t start forwarding traffic.</string>
+
+    <!-- Problem actions -->
+    <string name="action_set_quota">Set quota project</string>
+    <string name="action_verify">Verify account</string>
+    <string name="action_review_apps">Review apps</string>
+    <string name="action_review_sites">Review sites</string>
+    <string name="action_retry">Try again</string>
+    <string name="action_view_log">View log</string>
+
+    <!-- Credentials -->
+    <string name="credentials_title">Add your Google sign-in</string>
+    <string name="credentials_body">Tunnix uses your own Google Cloud Shell. It needs the sign-in file Google\'s tools save on a computer: application_default_credentials.json.</string>
+    <string name="credentials_choose_file">Choose file</string>
+    <string name="credentials_paste">Paste JSON</string>
+    <string name="credentials_help_title">Where do I get this file?</string>
+    <string name="credentials_help" formatted="false">On a computer, sign in with one of these, then copy the file to your phone or paste its contents:\n\n• gcs auth login\n• gcloud auth login --update-adc\n\nThe file is ~/.config/gcloud/application_default_credentials.json (on Windows, %APPDATA%\\gcloud\\…). Anyone holding it can use your Google Cloud account, so only add it on your own phone.</string>
+    <string name="credentials_paste_title">Paste the sign-in file</string>
+    <string name="credentials_paste_hint">Paste the contents of application_default_credentials.json</string>
+    <string name="credentials_paste_clipboard">Paste from clipboard</string>
+    <string name="credentials_import">Add</string>
+    <string name="credentials_checking">Checking with Google…</string>
+    <string name="credentials_saved">Signed in as %1$s</string>
+    <string name="credentials_saved_no_email">Signed in</string>
+    <string name="credentials_saved_offline">Saved. It couldn\'t be checked now (no connection); it will be when you connect.</string>
+    <string name="credentials_store_failed">Couldn\'t store the sign-in: %1$s</string>
+    <string name="credentials_read_failed">Couldn\'t read that file.</string>
+    <string name="adc_not_json">That isn\'t a JSON file. Use application_default_credentials.json.</string>
+    <string name="adc_service_account">This is a service account key. Cloud Shell belongs to a person\'s Google account, so it needs your own sign-in: create the file with \"gcs auth login\" or \"gcloud auth login --update-adc\".</string>
+    <string name="adc_external_account">These are federated (workload identity) credentials. Cloud Shell needs a personal Google sign-in: create the file with \"gcs auth login\" or \"gcloud auth login --update-adc\".</string>
+    <string name="adc_unknown_type">This file isn\'t a Google sign-in (its type should be \"authorized_user\").</string>
+    <string name="adc_incomplete">This sign-in file is missing its client ID, client secret or refresh token.</string>
+
+    <!-- Home extras -->
+    <string name="pending_title">Changes not active yet</string>
+    <string name="pending_body">Your app and site choices changed since the VPN started.</string>
+    <string name="pending_apply">Apply now</string>
+    <string name="summary_title">What uses the tunnel</string>
+    <string name="summary_apps_all">All apps</string>
+    <string name="summary_apps_only">Only %1$d chosen apps</string>
+    <string name="summary_apps_except">All apps except %1$d</string>
+    <string name="summary_sites_all">Everything</string>
+    <string name="summary_sites_only">Only %1$d sites and %2$d address ranges</string>
+    <string name="summary_sites_except">Everything except %1$d sites and %2$d address ranges</string>
+    <string name="summary_change">Change</string>
+    <string name="private_dns_title">Private DNS is set to a provider</string>
+    <string name="private_dns_body">With Private DNS set to a hostname, Android sends apps\' lookups straight to that provider, so Tunnix can\'t tell which site an app opens: site rules won\'t apply, only address ranges. Set Private DNS to Off or Automatic.</string>
+    <string name="private_dns_open">Open network settings</string>
+
+    <!-- HyperOS -->
+    <string name="hyperos_title">Keep Tunnix running on HyperOS</string>
+    <string name="hyperos_body">HyperOS closes background apps aggressively, which drops the VPN. Allow these once:</string>
+    <string name="hyperos_autostart">Autostart</string>
+    <string name="hyperos_battery">Battery: no restrictions</string>
+    <string name="hyperos_lock">In recent apps, pull down on Tunnix to lock it</string>
+    <string name="setting_on">On</string>
+    <string name="setting_off">Off</string>
+    <string name="setting_unknown">Check</string>
+    <string name="action_open">Open</string>
+    <string name="action_allow">Allow</string>
+
+    <!-- Apps -->
+    <string name="apps_title">Which apps use the tunnel?</string>
+    <string name="apps_mode_all">All apps</string>
+    <string name="apps_mode_only">Only these</string>
+    <string name="apps_mode_except">All except</string>
+    <string name="apps_mode_all_body">Every app\'s traffic can use the tunnel. The Sites tab decides which destinations actually do.</string>
+    <string name="apps_mode_only_body">Only the apps you tick use the tunnel. Every other app connects as if Tunnix were off.</string>
+    <string name="apps_mode_except_body">Every app uses the tunnel except the ones you tick, which connect as if Tunnix were off.</string>
+    <string name="apps_search">Search apps</string>
+    <string name="apps_show_system">Show system apps</string>
+    <string name="apps_selected">%1$d ticked</string>
+    <string name="apps_clear">Clear</string>
+    <string name="apps_loading">Loading apps…</string>
+    <string name="apps_none_found">No apps match.</string>
+    <string name="apps_permission_title">Allow Tunnix to see your apps</string>
+    <string name="apps_permission_body">HyperOS hides the list of installed apps until you allow it.</string>
+    <string name="apps_udp_note">The tunnel carries TCP only. Voice and video calls and many games use UDP, which can\'t go through it: leave those apps out of the tunnel.</string>
+
+    <!-- Sites -->
+    <string name="sites_title">Which destinations use the tunnel?</string>
+    <string name="sites_mode_all">Everything</string>
+    <string name="sites_mode_only">Only these</string>
+    <string name="sites_mode_except">All except</string>
+    <string name="sites_mode_all_body">Everything those apps open goes through the tunnel.</string>
+    <string name="sites_mode_only_body">Only the sites and addresses below go through the tunnel; everything else connects directly.</string>
+    <string name="sites_mode_except_body">Everything goes through the tunnel except the sites and addresses below, which connect directly.</string>
+    <string name="sites_keep_local">Keep the local network direct</string>
+    <string name="sites_keep_local_body">Your router, printers and other devices at home or work stay reachable directly.</string>
+    <string name="sites_websites">Websites</string>
+    <string name="sites_websites_empty">No websites yet.</string>
+    <string name="sites_add_website">Add website</string>
+    <string name="sites_quick_add">Quick add</string>
+    <string name="sites_networks">IP addresses and ranges</string>
+    <string name="sites_networks_empty">No address ranges yet. Most people only need websites; ranges are for apps that connect to fixed addresses.</string>
+    <string name="sites_add_network">Add address range</string>
+    <string name="sites_remove">Remove</string>
+    <string name="sites_rule_domain">%1$s and everything under it</string>
+    <string name="sites_rule_exact">Exactly %1$s</string>
+    <string name="sites_rule_keyword">Any name containing \"%1$s\"</string>
+    <string name="sites_network_summary">%1$s · %2$s</string>
+
+    <!-- Add website -->
+    <string name="website_title">Add a website</string>
+    <string name="website_kind_domain">Website and all its subdomains</string>
+    <string name="website_kind_exact">This exact name only</string>
+    <string name="website_kind_keyword">Any name containing a word</string>
+    <string name="website_label">Website</string>
+    <string name="website_label_keyword">Word</string>
+    <string name="website_placeholder">youtube.com</string>
+    <string name="website_placeholder_keyword">google</string>
+    <string name="website_invalid">That isn\'t a website name. For an IP address, add an address range instead.</string>
+    <string name="website_matches">What this covers</string>
+    <string name="action_add">Add</string>
+    <string name="action_cancel">Cancel</string>
+
+    <!-- Address range editor -->
+    <string name="network_title">Add an address range</string>
+    <string name="network_address">IP address</string>
+    <string name="network_address_hint">For example 192.168.1.0 or 2001:db8::</string>
+    <string name="network_invalid">Type an IPv4 address like 192.168.1.0 or an IPv6 one like 2001:db8::</string>
+    <string name="network_size">How big is the range?</string>
+    <string name="network_bits">The first %1$d of %2$d bits are fixed; the rest can be anything.</string>
+    <string name="network_from_to">From %1$s\nto %2$s</string>
+    <string name="network_count">%1$s addresses</string>
+    <string name="network_normalized">The range containing %1$s starts at %2$s, so that is what will be saved.</string>
+    <string name="network_overlaps_internal">This range includes addresses Tunnix uses internally (198.18.0.0/15 and 172.19.0.0/30). Tunnix keeps handling those itself.</string>
+    <string name="network_everything">/0 covers every address there is.</string>
+    <string name="network_duplicate">You already added this range.</string>
+    <string name="network_save">Save range</string>
+    <string name="network_preset_one">Just this address</string>
+    <string name="network_preset_small">Small network</string>
+    <string name="network_preset_large">Large network</string>
+    <string name="network_preset_huge">Huge block</string>
+    <string name="network_preset_v6_network">One network</string>
+    <string name="network_preset_v6_site">A whole site</string>
+    <string name="size_v4_one">A single address: one device or server.</string>
+    <string name="size_v4_tiny">A handful of addresses: a few devices.</string>
+    <string name="size_v4_small">A small group, like part of an office network.</string>
+    <string name="size_v4_home">The size of a typical home or office network.</string>
+    <string name="size_v4_large">A large network, like a company\'s or a campus\'s.</string>
+    <string name="size_v4_huge">A huge block, the size big providers hand out.</string>
+    <string name="size_v4_giant">A giant slice of the internet.</string>
+    <string name="size_v6_one">A single address: one device or server.</string>
+    <string name="size_v6_part">Part of one network.</string>
+    <string name="size_v6_network">One network: the standard size of a home or office network in IPv6.</string>
+    <string name="size_v6_site">A whole site: what a provider usually gives one home or business.</string>
+    <string name="size_v6_provider">A provider-sized block covering many customers.</string>
+    <string name="size_everything">Every address there is.</string>
+    <string name="kind_everything">The whole internet</string>
+    <string name="kind_everything_body">Every address, public and private.</string>
+    <string name="kind_private">Private network</string>
+    <string name="kind_private_body">Addresses used inside homes and offices, like the devices on your Wi-Fi. They aren\'t on the internet; each network reuses them.</string>
+    <string name="kind_carrier">Carrier network</string>
+    <string name="kind_carrier_body">Addresses mobile carriers and some internet providers use inside their own networks.</string>
+    <string name="kind_loopback">This phone itself</string>
+    <string name="kind_loopback_body">Loopback addresses never leave the device, so the VPN never sees them.</string>
+    <string name="kind_link_local">Local link only</string>
+    <string name="kind_link_local_body">Addresses devices give themselves when there\'s no router; they only reach the same cable or Wi-Fi.</string>
+    <string name="kind_multicast">Multicast</string>
+    <string name="kind_multicast_body">Addresses for sending to a group of devices at once, such as screen casting discovery.</string>
+    <string name="kind_reserved">Reserved</string>
+    <string name="kind_reserved_body">Addresses set aside and not used on the internet.</string>
+    <string name="kind_internal">Used by Tunnix</string>
+    <string name="kind_internal_body">Tunnix uses these addresses itself to match sites and run the VPN.</string>
+    <string name="kind_public">Public internet</string>
+    <string name="kind_public_body">Addresses of servers and services on the internet.</string>
+    <string name="kind_mixed">Mostly public internet</string>
+    <string name="kind_mixed_body">A big range of internet addresses that also takes in some private or special ones.</string>
+
+    <!-- Settings -->
+    <string name="settings_account">Google account</string>
+    <string name="settings_account_signed_in">Signed in</string>
+    <string name="settings_account_client">Client %1$s</string>
+    <string name="settings_replace">Replace</string>
+    <string name="settings_remove">Remove</string>
+    <string name="settings_remove_confirm">Remove the sign-in from this phone? You\'ll need the file again to connect.</string>
+    <string name="settings_quota">Quota project</string>
+    <string name="settings_quota_body">Only needed for files from \"gcloud auth application-default login\": a project with the Cloud Shell API enabled.</string>
+    <string name="settings_quota_from_file">From the file: %1$s</string>
+    <string name="settings_password">Tunnel password</string>
+    <string name="settings_password_server">Use the server\'s password (default)</string>
+    <string name="settings_password_server_body">Tunnix uses the password your Cloud Shell server already has, or tunnix\'s default password for a new server, so it works with tunnix-up on a computer as it is.</string>
+    <string name="settings_password_custom">Set my own password</string>
+    <string name="settings_password_custom_body">Tunnix sets this password on the server when it connects. Other devices using this Cloud Shell (like tunnix-up on a computer) then need it too.</string>
+    <string name="settings_password_field">Password</string>
+    <string name="settings_password_short">Use at least 8 characters, without line breaks.</string>
+    <string name="settings_password_saved">Saved. It applies the next time you connect.</string>
+    <string name="settings_password_show">Show</string>
+    <string name="settings_password_hide">Hide</string>
+    <string name="action_save">Save</string>
+    <string name="settings_device">This phone</string>
+    <string name="settings_notifications">Notifications</string>
+    <string name="settings_diagnostics">Diagnostics</string>
+    <string name="settings_versions">Tunnix %1$s (%2$s), tunnix %3$s, hev-socks5-tunnel %4$s</string>
+
+    <!-- Log -->
+    <string name="log_title">Log</string>
+    <string name="log_share">Share</string>
+    <string name="log_clear">Clear</string>
+    <string name="log_empty">Nothing logged yet.</string>
+    <string name="action_back">Back</string>
+
+    <string name="notification_channel">VPN status</string>
+</resources>
