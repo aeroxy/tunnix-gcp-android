@@ -27,6 +27,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
@@ -74,9 +76,16 @@ class TunnelService : VpnService() {
     private val fakeIps = FakeIpPool()
     private val directIps = DirectIpCache()
 
-    // hev logs in to the router with these; any other app on the phone can't.
-    private val routerUser = randomHex(16)
-    private val routerPassword = randomHex(32)
+    // hev logs in to the router with these, fresh for each session; any other app on the phone can't.
+    private var routerUser = ""
+    private var routerPassword = ""
+
+    // Held by a session from start to the end of its teardown, so the next one can't overlap it.
+    private val sessionLock = Mutex()
+
+    // The newest start request Android delivered, for stopping only when no newer one is waiting.
+    @Volatile
+    private var lastStartId = 0
 
     @Volatile
     private var policy = Routing().policy()
@@ -107,6 +116,7 @@ class TunnelService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         val current = session
         // A cancelled session may still be tearing down; it no longer counts as running.
         val running = current != null && current.isActive && !current.isCancelled
@@ -130,11 +140,9 @@ class TunnelService : VpnService() {
             // Connect pressed again while the tunnel is down behind the VPN: try now.
             retries.trySend(Unit)
         } else {
-            session = scope.launch {
-                // Connecting right after disconnecting: let the old session finish its teardown first.
-                current?.join()
-                runSession()
-            }
+            // Connecting right after disconnecting: the lock waits out the old session's teardown,
+            // and cancelling this one while it waits leaves that teardown alone.
+            session = scope.launch { sessionLock.withLock { runSession() } }
         }
         return START_STICKY
     }
@@ -153,6 +161,8 @@ class TunnelService : VpnService() {
     private suspend fun runSession() {
         val failure = try {
             synchronized(this) { closed = false }
+            routerUser = randomHex(16)
+            routerPassword = randomHex(32)
             watchNetwork()
             validate(app.settings.routing.value)
             connect { report(TunnelState.Connecting(it)) }
@@ -171,17 +181,24 @@ class TunnelService : VpnService() {
         }
         // Stopping closes sockets under running work, which can surface as an I/O error: not a failure.
         val failed = failure?.takeIf { currentCoroutineContext().isActive }
-        withContext(NonCancellable) { teardown() }
-        // A newer session queued behind this one (connect right after disconnect) owns the service now.
-        if (session !== currentCoroutineContext()[Job]) return
-        if (failed != null) {
-            EventLog.error(TAG, failed.message.orEmpty(), failed.cause)
-            TunnelStatus.set(TunnelState.Failed(failed.problem, failed.message.orEmpty(), failed.link))
-        } else {
-            TunnelStatus.set(TunnelState.Off)
+        val me = currentCoroutineContext()[Job]
+        withContext(NonCancellable) {
+            teardown()
+            // On the main thread, like onStartCommand, so a start request can't slip in between the
+            // check and the stop. A newer session (connect right after disconnect) owns the service.
+            withContext(Dispatchers.Main) {
+                if (session !== me) return@withContext
+                if (failed != null) {
+                    EventLog.error(TAG, failed.message.orEmpty(), failed.cause)
+                    TunnelStatus.set(TunnelState.Failed(failed.problem, failed.message.orEmpty(), failed.link))
+                } else {
+                    TunnelStatus.set(TunnelState.Off)
+                }
+                ServiceCompat.stopForeground(this@TunnelService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                // Stops only if no newer start request is still on its way in.
+                stopSelf(lastStartId)
+            }
         }
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
     private fun validate(routing: Routing) {
@@ -225,7 +242,11 @@ class TunnelService : VpnService() {
 
     /** Runs assets/cloudshell-setup.sh in Cloud Shell and returns the server password it reports. */
     private suspend fun setUpServer(environment: CloudShellApi.Environment, token: String): String {
-        val template = assets.open("cloudshell-setup.sh").use { it.readBytes().decodeToString() }
+        val template = try {
+            assets.open("cloudshell-setup.sh").use { it.readBytes().decodeToString() }
+        } catch (e: IOException) {
+            throw TunnelException(Problem.INTERNAL, "The setup script is missing from the app", cause = e)
+        }
         val script = RemoteSetup.render(
             template,
             BuildConfig.TUNNIX_VERSION,
@@ -263,15 +284,20 @@ class TunnelService : VpnService() {
     }
 
     private suspend fun startClient(url: String, password: String, cookie: String) {
-        if (client.isAlive && url == serverUrl) {
-            // tunnix re-reads its config, so a new cookie or password applies without a restart.
-            client.writeConfig(TunnixConfig.render(url, password, client.port, cookie))
-        } else {
-            client.stop()
-            val port = client.port.takeIf { it != 0 && TunnixClient.portFree(it) } ?: TunnixClient.freePort()
-            client.writeConfig(TunnixConfig.render(url, password, port, cookie))
-            client.start(port)
-            if (!client.awaitListening()) throw TunnelException(Problem.TUNNEL, getString(R.string.error_client_start))
+        try {
+            if (client.isAlive && url == serverUrl) {
+                // tunnix re-reads its config, so a new cookie or password applies without a restart.
+                client.writeConfig(TunnixConfig.render(url, password, client.port, cookie))
+            } else {
+                client.stop()
+                val port = client.port.takeIf { it != 0 && TunnixClient.portFree(it) } ?: TunnixClient.freePort()
+                client.writeConfig(TunnixConfig.render(url, password, port, cookie))
+                client.start(port)
+                if (!client.awaitListening()) throw TunnelException(Problem.TUNNEL, getString(R.string.error_client_start))
+            }
+        } catch (e: IOException) {
+            // Writing the config or starting the process: worth retrying, like any tunnel failure.
+            throw TunnelException(Problem.TUNNEL, getString(R.string.error_client_start), cause = e)
         }
         serverUrl = url
         serverPassword = password
@@ -330,34 +356,43 @@ class TunnelService : VpnService() {
         applyApps(builder, routing)
         synchronized(this) {
             if (closed) throw CancellationException("disconnecting")
-            val fd = builder.establish() ?: throw TunnelException(Problem.VPN, getString(R.string.error_vpn_refused))
-            // The new interface is live, so its rules apply from now on, and addresses remembered
-            // as direct under the old ones no longer count.
-            policy = next
-            directIps.clear()
-            val active = router ?: Router(
-                tunnixPort = { client.port },
-                policy = { policy },
-                fakeIps = fakeIps,
-                directIps = directIps,
-                dns = DnsHandler({ policy }, fakeIps, directIps, SystemDns(), TunnelDns { client.port }),
-                username = routerUser,
-                password = routerPassword,
-            ).also {
-                it.start()
-                router = it
+            // Everything that can fail on its own happens before the swap, while the old interface
+            // still works: the router and hev's config.
+            val active = router ?: try {
+                Router(
+                    tunnixPort = { client.port },
+                    policy = { policy },
+                    fakeIps = fakeIps,
+                    directIps = directIps,
+                    dns = DnsHandler({ policy }, fakeIps, directIps, SystemDns(), TunnelDns { client.port }),
+                    username = routerUser,
+                    password = routerPassword,
+                ).also {
+                    it.start()
+                    router = it
+                }
+            } catch (e: IOException) {
+                throw TunnelException(Problem.VPN, getString(R.string.error_hev), cause = e)
             }
+            val config = File(cacheDir, "hev.yaml")
+            try {
+                val log = File(cacheDir, "hev.log").apply { delete() }
+                config.writeText(Hev.config(active.port, routerUser, routerPassword, ipv6, MTU, log))
+            } catch (e: IOException) {
+                throw TunnelException(Problem.VPN, getString(R.string.error_hev), cause = e)
+            }
+            val fd = builder.establish() ?: throw TunnelException(Problem.VPN, getString(R.string.error_vpn_refused))
+            // The new interface is live: it owns the session's teardown from here, its rules apply,
+            // and addresses remembered as direct under the old ones no longer count.
             stopHev()
             closeTun()
             tun = fd
-            val log = File(cacheDir, "hev.log").apply { delete() }
-            val config = File(cacheDir, "hev.yaml").apply {
-                writeText(Hev.config(active.port, routerUser, routerPassword, ipv6, MTU, log))
-            }
+            policy = next
+            directIps.clear()
             if (!Hev.start(config, fd.fd)) throw TunnelException(Problem.VPN, getString(R.string.error_hev))
             hevRunning = true
+            TunnelStatus.setApplied(routing)
         }
-        TunnelStatus.setApplied(routing)
         EventLog.info(TAG, "VPN up: ${routes.size} routes, apps ${routing.appMode.name.lowercase()}, destinations ${routing.destinationMode.name.lowercase()}")
     }
 
