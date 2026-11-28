@@ -28,9 +28,11 @@ class DnsHandler(
 ) {
     fun handle(query: ByteArray, respond: (ByteArray) -> Unit) {
         val question = Dns.parseQuery(query) ?: return
-        val current = policy()
-        // Answers that arrive after the rules changed must not be remembered under the new ones.
+        // Answers that arrive after the rules changed must not be remembered under the new ones. Read
+        // before the policy: the policy changes first and the generation second, so this order can't
+        // pair an old policy with a new generation.
         val generation = directIps.generation
+        val current = policy()
         if (current.routeName(question.name) == Route.DIRECT) {
             relay(local, query, question, respond) { answer ->
                 if (current.directAnswersEnterVpn) remember(answer, generation)
