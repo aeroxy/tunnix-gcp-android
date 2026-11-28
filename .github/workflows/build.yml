@@ -1,0 +1,145 @@
+name: Build APK
+
+# Comment "/build" on a pull request to build a signed APK from its head commit; the reply links to
+# it. Nothing builds on push, to save Actions minutes. GitHub runs this file as it is on the default
+# branch, while the build scripts it calls come from the pull request.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # The build runs the pull request's code with the signing key, so only people with write access
+    # can start one.
+    if: >-
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/build') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.issue.number }}
+    steps:
+      - name: Acknowledge the comment and find the commit to build
+        id: pr
+        env:
+          COMMENT_ID: ${{ github.event.comment.id }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID/reactions" -f content=rocket > /dev/null
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "APP_COMMIT=$sha" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+          persist-credentials: false
+
+      - name: Read the native versions
+        id: native
+        run: echo "tunnix=$(sed -n 's/^tunnix.version=//p' gradle.properties)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the tunnix binary
+        id: tunnix-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: app/src/main/jniLibs/arm64-v8a/libtunnix.so
+          key: tunnix-${{ steps.native.outputs.tunnix }}-${{ hashFiles('scripts/build-tunnix.sh') }}
+
+      - name: Build the tunnix binary
+        if: steps.tunnix-cache.outputs.cache-hit != 'true'
+        run: scripts/build-tunnix.sh
+
+      # Saved right away, so a later failure in the app build doesn't throw the binary away.
+      - name: Save the tunnix binary
+        if: steps.tunnix-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: app/src/main/jniLibs/arm64-v8a/libtunnix.so
+          key: ${{ steps.tunnix-cache.outputs.cache-primary-key }}
+
+      - name: Download hev-socks5-tunnel
+        run: scripts/fetch-hev.sh
+
+      # Without the key the APK would get a throwaway signature and couldn't update an installed
+      # copy, so a missing secret fails the build.
+      - name: Restore the signing key
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$SIGNING_KEYSTORE_BASE64" ]; then
+            echo "::error::Repository secret SIGNING_KEYSTORE_BASE64 is not set"
+            exit 1
+          fi
+          echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing.p12"
+          echo "SIGNING_KEYSTORE=$RUNNER_TEMP/signing.p12" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Also checks gradle-wrapper.jar against Gradle's published checksums.
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Build and run unit tests
+        env:
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+        run: ./gradlew assembleRelease testDebugUnitTest
+
+      - name: Name the APK and print its signing certificate
+        id: apk
+        run: |
+          name="tunnix-${GITHUB_RUN_NUMBER}-${APP_COMMIT::7}.apk"
+          mv app/build/outputs/apk/release/app-release.apk "$name"
+          build_tools=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          {
+            echo "### $name"
+            echo '```'
+            "$ANDROID_HOME/build-tools/$build_tools/apksigner" verify --print-certs "$name"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      # archive: false uploads the .apk itself, so the download is the APK, not a zip.
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          path: ${{ steps.apk.outputs.name }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+
+      - name: Reply on the pull request
+        if: ${{ !cancelled() && steps.pr.outputs.sha != '' }}
+        env:
+          STATUS: ${{ job.status }}
+          APK: ${{ steps.apk.outputs.name }}
+          APK_URL: ${{ steps.upload.outputs.artifact-url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          short=${APP_COMMIT::7}
+          if [ "$STATUS" = success ]; then
+            body="✅ [\`$APK\`]($APK_URL) built from $short. [Run]($RUN_URL)"
+          else
+            body="❌ Building $short failed. [Run]($RUN_URL)"
+          fi
+          gh pr comment "$PR" -R "$GITHUB_REPOSITORY" --body "$body"
