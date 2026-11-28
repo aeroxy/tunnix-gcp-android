@@ -65,6 +65,8 @@ import java.util.concurrent.TimeUnit
  */
 class TunnelService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
     private var session: Job? = null
     private val vpnLock = Mutex()
     private lateinit var client: TunnixClient
@@ -94,24 +96,29 @@ class TunnelService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val running = session?.isActive == true
+        val current = session
+        // A cancelled session may still be tearing down; it no longer counts as running.
+        val running = current != null && current.isActive && !current.isCancelled
         when (intent?.action) {
             ACTION_STOP -> {
-                if (running) session?.cancel() else stopSelf(startId)
+                if (current?.isActive == true) current.cancel() else stopSelf(startId)
                 return START_NOT_STICKY
             }
             ACTION_RELOAD -> {
-                if (!running) {
-                    stopSelf(startId)
-                    return START_NOT_STICKY
-                }
+                if (!running) return START_NOT_STICKY
                 scope.launch { reload() }
                 return START_STICKY
             }
         }
         // ACTION_START, or Android starting an always-on VPN (null intent or SERVICE_INTERFACE).
         goForeground(if (running) describe(TunnelStatus.state.value) else getString(R.string.status_connecting))
-        if (!running) session = scope.launch { runSession() }
+        if (!running) {
+            session = scope.launch {
+                // Connecting right after disconnecting: let the old session finish its teardown first.
+                current?.join()
+                runSession()
+            }
+        }
         return START_STICKY
     }
 
@@ -148,6 +155,8 @@ class TunnelService : VpnService() {
         // Stopping closes sockets under running work, which can surface as an I/O error: not a failure.
         val failed = failure?.takeIf { currentCoroutineContext().isActive }
         withContext(NonCancellable) { teardown() }
+        // A newer session queued behind this one (connect right after disconnect) owns the service now.
+        if (session !== currentCoroutineContext()[Job]) return
         if (failed != null) {
             EventLog.error(TAG, failed.message.orEmpty(), failed.cause)
             TunnelStatus.set(TunnelState.Failed(failed.problem, failed.message.orEmpty(), failed.link))
