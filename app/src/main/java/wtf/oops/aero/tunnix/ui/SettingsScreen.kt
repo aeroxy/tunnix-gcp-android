@@ -2,10 +2,7 @@
 
 package wtf.oops.aero.tunnix.ui
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +21,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import wtf.oops.aero.tunnix.BuildConfig
 import wtf.oops.aero.tunnix.R
@@ -131,7 +129,8 @@ private fun PasswordSection() {
     val credentials = LocalContext.current.app.credentials
     val custom by credentials.hasCustomPassword.collectAsStateWithLifecycle()
     var editing by rememberSaveable(custom) { mutableStateOf(custom) }
-    var password by rememberSaveable { mutableStateOf("") }
+    // Not saveable: a password doesn't belong in saved instance state.
+    var password by remember { mutableStateOf("") }
     var visible by rememberSaveable { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     val valid = password.length >= 8 && password.none { it == '\n' || it == '\r' }
@@ -205,10 +204,8 @@ private fun DeviceSection(actions: AppActions) {
     val resumed = resumeCount()
     val battery = remember(resumed) { Device.batteryUnrestricted(context) }
     val autostart = remember(resumed) { Device.autostartAllowed(context) }
-    val notifications = remember(resumed) {
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    }
+    // The app-level switch, which covers the Android 13+ permission and older phones' setting alike.
+    val notifications = remember(resumed) { NotificationManagerCompat.from(context).areNotificationsEnabled() }
     InfoCard(stringResource(R.string.settings_device), Device.describe()) {
         SettingRow(
             stringResource(R.string.settings_notifications),

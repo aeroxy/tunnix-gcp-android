@@ -17,18 +17,27 @@ class DnsHandlerTest {
     private val youtube = HostRule(HostMatch.DOMAIN, "youtube.com")
     private val fakeIps = FakeIpPool()
     private val directIps = DirectIpCache()
-    private val asked = mutableListOf<String>()
+    private val askedLocally = mutableListOf<String>()
+    private val askedThroughTunnel = mutableListOf<String>()
     private val realAddress = requireNotNull(Cidr.parseAddress("93.184.216.34"))
+    private val officeAddress = requireNotNull(Cidr.parseAddress("10.1.2.3"))
 
-    /** Answers every forwarded A query with [realAddress], and records what it was asked. */
-    private val upstream = DnsUpstream { packet, answer ->
+    /** The phone's resolver: intranet names are in the office network, everything else is public. */
+    private val local = DnsUpstream { packet, answer ->
         val question = Dns.parseQuery(packet)!!
-        asked += question.name
-        answer(Dns.reply(packet, question, listOf(realAddress), ttl = 300))
+        askedLocally += question.name
+        val address = if (question.name.endsWith("intranet.example")) officeAddress else realAddress
+        answer(Dns.reply(packet, question, listOf(address), ttl = 300))
     }
 
-    private fun handler(mode: DestinationMode) =
-        DnsHandler({ RoutePolicy(mode, listOf(youtube), emptyList(), true) }, fakeIps, directIps, upstream)
+    private val tunnel = DnsUpstream { packet, answer ->
+        val question = Dns.parseQuery(packet)!!
+        askedThroughTunnel += question.name
+        answer(Dns.reply(packet, question))
+    }
+
+    private fun handler(mode: DestinationMode, networks: List<Cidr> = emptyList()) =
+        DnsHandler({ RoutePolicy(mode, listOf(youtube), networks, true) }, fakeIps, directIps, local, tunnel)
 
     private fun query(name: String, type: Int): ByteArray {
         val out = ByteArrayOutputStream()
@@ -56,14 +65,22 @@ class DnsHandlerTest {
         assertEquals("www.youtube.com", fakeIps.nameFor(answers[0].first))
         assertEquals(0, Dns.answers(ask(handler, "www.youtube.com", Dns.TYPE_AAAA)!!).size)
         assertEquals(0, Dns.answers(ask(handler, "www.youtube.com", Dns.TYPE_HTTPS)!!).size)
-        assertTrue(asked.isEmpty())
+        assertTrue(askedLocally.isEmpty())
+    }
+
+    @Test
+    fun otherRecordTypesOfTunnelNamesStayInTheTunnel() {
+        val txt = 16
+        ask(handler(DestinationMode.ONLY), "youtube.com", txt)
+        assertEquals(listOf("youtube.com"), askedThroughTunnel)
+        assertTrue(askedLocally.isEmpty())
     }
 
     @Test
     fun otherNamesAreResolvedForReal() {
         val handler = handler(DestinationMode.ONLY)
         val answers = Dns.answers(ask(handler, "example.com")!!)
-        assertEquals(listOf("example.com"), asked)
+        assertEquals(listOf("example.com"), askedLocally)
         assertEquals("93.184.216.34", Cidr.format(answers[0].first))
         // Only some sites use the tunnel, so real addresses never enter the VPN: nothing to remember.
         assertFalse(realAddress in directIps)
@@ -76,6 +93,32 @@ class DnsHandlerTest {
         assertTrue(realAddress in directIps)
         val fake = Dns.answers(ask(handler, "example.com")!!)[0].first
         assertTrue(fake in fakeIps)
+        // Without excluded ranges, tunnel-bound names never reach the phone's resolver.
+        assertEquals(listOf("youtube.com"), askedLocally)
+    }
+
+    @Test
+    fun aNameInAnExcludedRangeGetsItsRealAddress() {
+        val handler = handler(DestinationMode.EXCEPT, listOf(requireNotNull(Cidr.parse("10.0.0.0/8"))))
+        val intranet = Dns.answers(ask(handler, "wiki.intranet.example")!!)
+        assertEquals("10.1.2.3", Cidr.format(intranet[0].first))
+        assertTrue(officeAddress in directIps)
+        // A name outside the excluded ranges still gets a fake address, for the tunnel.
+        assertTrue(Dns.answers(ask(handler, "example.com")!!)[0].first in fakeIps)
+    }
+
+    @Test
+    fun answersToQuestionsAskedBeforeARuleChangeAreNotRemembered() {
+        var pending: (() -> Unit)? = null
+        val slow = DnsUpstream { packet, answer ->
+            val question = Dns.parseQuery(packet)!!
+            pending = { answer(Dns.reply(packet, question, listOf(realAddress), ttl = 300)) }
+        }
+        val handler = DnsHandler({ RoutePolicy(DestinationMode.EXCEPT, listOf(youtube), emptyList(), true) }, fakeIps, directIps, slow, tunnel)
+        handler.handle(query("youtube.com", Dns.TYPE_A)) {}
+        directIps.clear() // The rules changed while the answer was on its way.
+        pending!!()
+        assertFalse(realAddress in directIps)
     }
 
     @Test
@@ -94,6 +137,9 @@ class DnsHandlerTest {
         now += 599_000
         assertTrue(realAddress in cache) // Kept for at least ten minutes.
         now += 2_000
+        assertFalse(realAddress in cache)
+        cache.add(realAddress, ttlSeconds = 5)
+        cache.clear()
         assertFalse(realAddress in cache)
     }
 }

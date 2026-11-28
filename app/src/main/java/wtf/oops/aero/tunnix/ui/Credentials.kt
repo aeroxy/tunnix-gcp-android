@@ -3,6 +3,8 @@
 package wtf.oops.aero.tunnix.ui
 
 import android.content.ClipboardManager
+import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -10,7 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -68,12 +69,21 @@ private fun ImportProgress(busy: Boolean, outcome: CredentialsImport.Outcome?) {
     }
 }
 
-/** Where to paste the contents of application_default_credentials.json. */
+/**
+ * Where to paste the contents of application_default_credentials.json. The text holds a refresh
+ * token, so it never goes into saved state, and the page can't be screenshotted or shown in the
+ * recent-apps preview.
+ */
 @Composable
 fun PasteCredentialsPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var text by rememberSaveable { mutableStateOf("") }
+    var text by remember { mutableStateOf("") }
+    val window = LocalActivity.current?.window
+    DisposableEffect(window) {
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
     var busy by remember { mutableStateOf(false) }
     var outcome by remember { mutableStateOf<CredentialsImport.Outcome?>(null) }
     PageScaffold(title = stringResource(R.string.credentials_paste_title), onBack = onBack) { padding ->

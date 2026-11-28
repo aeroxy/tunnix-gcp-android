@@ -3,6 +3,7 @@ package wtf.oops.aero.tunnix.core
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.net.InetAddress
 
 /** Where a connection or datagram is headed: an address, or a name the far side resolves. */
@@ -21,6 +22,9 @@ sealed interface Target {
  */
 object Socks5 {
     const val VERSION = 5
+    const val METHOD_NO_AUTH = 0
+    const val METHOD_PASSWORD = 2
+    const val METHOD_NONE_ACCEPTABLE = 0xff
     const val CMD_CONNECT = 1
     const val CMD_UDP_IN_TCP = 5
     const val ATYP_IPV4 = 1
@@ -67,6 +71,25 @@ object Socks5 {
     /** A reply with an all-zero bound address, which neither hev nor tunnix reads. */
     fun reply(code: Int): ByteArray = byteArrayOf(VERSION.toByte(), code.toByte(), 0, ATYP_IPV4.toByte(), 0, 0, 0, 0, 0, 0)
 
+    /**
+     * The client side of a CONNECT without authentication, as tunnix's local proxy expects. Returns
+     * the server's reply code; after [REP_SUCCEEDED] the streams carry the connection.
+     */
+    fun connect(input: DataInputStream, output: OutputStream, target: Target): Int {
+        output.write(byteArrayOf(VERSION.toByte(), 1, METHOD_NO_AUTH.toByte()))
+        output.flush()
+        if (input.readUnsignedByte() != VERSION || input.readUnsignedByte() != METHOD_NO_AUTH) {
+            throw IOException("the SOCKS5 server refused the greeting")
+        }
+        output.write(byteArrayOf(VERSION.toByte(), CMD_CONNECT.toByte(), 0) + encodeTarget(target))
+        output.flush()
+        input.readUnsignedByte()
+        val reply = input.readUnsignedByte()
+        input.readUnsignedByte()
+        readTarget(input, input.readUnsignedByte()) // The bound address, which nothing here needs.
+        return reply
+    }
+
     class Datagram(val target: Target, val data: ByteArray)
 
     /** The next UDP-in-TCP frame, or null when the stream ends between frames. */
@@ -84,6 +107,8 @@ object Socks5 {
 
     fun encodeDatagram(target: Target, data: ByteArray, length: Int = data.size): ByteArray {
         val address = encodeTarget(target)
+        // HDRLEN is one byte, so a target name longer than 248 bytes can't be framed.
+        require(3 + address.size <= 0xff) { "the UDP-in-TCP header doesn't fit in 255 bytes" }
         val out = ByteArray(3 + address.size + length)
         out[0] = (length shr 8).toByte()
         out[1] = length.toByte()

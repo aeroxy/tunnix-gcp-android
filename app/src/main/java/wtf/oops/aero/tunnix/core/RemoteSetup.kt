@@ -18,16 +18,21 @@ object RemoteSetup {
 
     private const val REPORT = "TUNNIX_APP_SERVER_PASSWORD_LINE="
     private val VERSION = Regex("""\d+\.\d+\.\d+""")
+    private val SHA256 = Regex("[0-9a-f]{64}")
     private val PLACEHOLDER = Regex("@[A-Z0-9_]+@")
 
     /**
-     * The script for [template]. With a [customPassword] it makes the server use that password;
-     * without one it keeps the server's own, falling back to [DEFAULT_PASSWORD] for a new server.
+     * The script for [template]. It installs tunnix [tunnixVersion] when the server has an older one,
+     * only if the downloaded release matches [linuxSha256]. With a [customPassword] it makes the
+     * server use that password; without one it keeps the server's own, falling back to
+     * [DEFAULT_PASSWORD] for a new server.
      */
-    fun render(template: String, tunnixVersion: String, customPassword: String?): String {
+    fun render(template: String, tunnixVersion: String, linuxSha256: String, customPassword: String?): String {
         require(VERSION.matches(tunnixVersion)) { "unexpected tunnix version $tunnixVersion" }
+        require(SHA256.matches(linuxSha256)) { "unexpected tunnix checksum $linuxSha256" }
         val script = template
             .replace("@TUNNIX_VERSION@", tunnixVersion)
+            .replace("@TUNNIX_LINUX_SHA256@", linuxSha256)
             .replace("@PORT@", PORT.toString())
             .replace("@CUSTOM_LINE_B64@", customPassword?.let { base64(passwordLine(it)) }.orEmpty())
             .replace("@DEFAULT_LINE_B64@", base64(passwordLine(DEFAULT_PASSWORD)))

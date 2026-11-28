@@ -37,10 +37,13 @@ data class HostRule(val match: HostMatch, val value: String) {
     }
 
     companion object {
+        /** A rule as [encode] stored it. Unlike [fromInput], keeps a leading `www.` as saved. */
         fun decode(text: String): HostRule? {
             val match = HostMatch.entries.firstOrNull { text.startsWith(it.name.lowercase(Locale.ROOT) + ":") }
                 ?: return null
-            return fromInput(match, text.substringAfter(':'))
+            val value = text.substringAfter(':')
+            val canonical = if (match == HostMatch.KEYWORD) keyword(value) else hostName(value, dropWww = false)
+            return canonical?.let { HostRule(match, it) }
         }
 
         /**
@@ -63,8 +66,9 @@ data class HostRule(val match: HostMatch, val value: String) {
             text = text.substringAfter("://", text)
             text = text.substringBefore('/').substringBefore('?').substringBefore('#')
             text = text.substringAfterLast('@')
-            // A bracketed IPv6 address or any other address belongs in the network list instead.
-            if (text.startsWith('[')) return null
+            // An IPv6 address, bracketed or not, belongs in the network list instead; stripping a
+            // "port" from 2001:db8::1 would otherwise leave the name "2001".
+            if (text.startsWith('[') || text.count { it == ':' } > 1) return null
             text = text.substringBefore(':')
             text = text.removePrefix("*.").trim('.').lowercase(Locale.ROOT)
             if (text.isEmpty()) return null

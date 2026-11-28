@@ -6,9 +6,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import wtf.oops.aero.tunnix.core.Redact
+import wtf.oops.aero.tunnix.core.Networks
 import java.io.File
 import java.io.IOException
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -36,6 +36,7 @@ class TunnixClient(context: Context, private val onLine: (String) -> Unit) {
     val isAlive: Boolean get() = process?.isAlive == true
 
     /** Replaces the config. A running client picks up a new cookie or password by itself. */
+    @Synchronized
     fun writeConfig(text: String) {
         dir.mkdirs()
         val partial = File(dir, "config.toml.tmp")
@@ -77,7 +78,7 @@ class TunnixClient(context: Context, private val onLine: (String) -> Unit) {
             if (!isAlive) return false
             val accepting = withContext(Dispatchers.IO) {
                 try {
-                    Socket().use { it.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 500) }
+                    Socket().use { it.connect(InetSocketAddress(Networks.LOOPBACK, port), 500) }
                     true
                 } catch (e: IOException) {
                     false
@@ -109,10 +110,10 @@ class TunnixClient(context: Context, private val onLine: (String) -> Unit) {
 
     companion object {
         /** A loopback port nothing listens on right now. */
-        fun freePort(): Int = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+        fun freePort(): Int = ServerSocket(0, 1, Networks.LOOPBACK).use { it.localPort }
 
         fun portFree(port: Int): Boolean = try {
-            ServerSocket(port, 1, InetAddress.getLoopbackAddress()).use { true }
+            ServerSocket(port, 1, Networks.LOOPBACK).use { true }
         } catch (e: IOException) {
             false
         }

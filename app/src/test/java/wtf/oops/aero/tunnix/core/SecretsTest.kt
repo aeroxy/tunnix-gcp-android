@@ -19,11 +19,13 @@ class SecretsTest {
     @Test
     fun logLinesLoseTheirSecrets() {
         val lines = listOf(
-            "Authorization: Bearer ya29.S3CR3T",
+            "Authorization: Bearer abc.S3CR3T",
             "Cookie = \"CloudShellAuthorization=Bearer eyJ.S3CR3T.sig; other=1\"",
             "password = \"S3CR3T\"",
-            """{"refresh_token": "1//S3CR3T", "client_secret": "S3CR3T"}""",
-            "refresh_token=1//S3CR3T&client_id=x",
+            "password = \"pre\\\"S3CR3T\\\" tail S3CR3T\"",
+            "password = 'S3CR3T'",
+            """{"refresh_token": "rt-S3CR3T", "client_secret": "S3CR3T"}""",
+            "refresh_token=rt-S3CR3T&client_id=x",
         )
         lines.map { Redact.secrets(it) }.forEach { assertFalse(it, it.contains("S3CR3T")) }
     }

@@ -9,7 +9,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^tunnix.version=//p' gradle.properties)
-ndk=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}
+ndk=''
+for candidate in "${ANDROID_NDK_LATEST_HOME:-}" "${ANDROID_NDK_HOME:-}"; do
+  if [ -n "$candidate" ] && [ -d "$candidate" ]; then ndk=$candidate && break; fi
+done
 [ -n "$version" ] || { echo "tunnix.version is missing from gradle.properties" >&2; exit 1; }
 [ -d "$ndk" ] || { echo "set ANDROID_NDK_HOME to an Android NDK" >&2; exit 1; }
 
@@ -34,12 +37,13 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page
 export CARGO_PROFILE_RELEASE_STRIP=symbols
 (cd "$src" && cargo build --locked --release --target "$target")
 
-mkdir -p "$(dirname "$out")"
-install -m 755 "$src/target/$target/release/tunnix" "$out"
-
-aligns=$("$bin/llvm-readelf" -lW "$out" | awk '$1 == "LOAD" { print $NF }' | sort -u)
+built="$src/target/$target/release/tunnix"
+# Checked before it goes where Gradle picks it up, so a rejected binary never gets packaged.
+aligns=$("$bin/llvm-readelf" -lW "$built" | awk '$1 == "LOAD" { print $NF }' | sort -u)
 if [ "$aligns" != "0x4000" ]; then
-  echo "$out has LOAD segments aligned to $aligns, not 16 KB (0x4000)" >&2
+  echo "$built has LOAD segments aligned to $aligns, not 16 KB (0x4000)" >&2
   exit 1
 fi
+mkdir -p "$(dirname "$out")"
+install -m 755 "$built" "$out"
 echo "built $out (tunnix $version, $(du -h "$out" | cut -f1))"

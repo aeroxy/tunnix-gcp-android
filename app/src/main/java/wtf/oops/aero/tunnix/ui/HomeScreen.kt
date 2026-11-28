@@ -95,7 +95,9 @@ private fun CredentialsHelp() {
 
 @Composable
 private fun StatusCard(state: TunnelState, canConnect: Boolean, actions: AppActions) {
-    val on = state is TunnelState.Connecting || state is TunnelState.Connected || state is TunnelState.Reconnecting
+    // A blocking failure leaves the VPN on, so the button stays "on" and disconnects.
+    val on = state is TunnelState.Connecting || state is TunnelState.Connected || state is TunnelState.Reconnecting ||
+        (state is TunnelState.Failed && state.blocking)
     val busy = state is TunnelState.Connecting || state is TunnelState.Reconnecting
     Card(Modifier.fillMaxWidth()) {
         Column(
@@ -141,7 +143,7 @@ private fun statusTitle(state: TunnelState): Int = when (state) {
     is TunnelState.Connecting -> R.string.status_connecting
     is TunnelState.Connected -> R.string.status_connected
     is TunnelState.Reconnecting -> R.string.status_reconnecting
-    is TunnelState.Failed -> R.string.status_failed
+    is TunnelState.Failed -> if (state.blocking) R.string.status_blocked else R.string.status_failed
 }
 
 @Composable
@@ -221,10 +223,13 @@ private fun ProblemCard(
     onOpenLog: () -> Unit,
 ) {
     InfoCard(
-        stringResource(R.string.status_failed),
+        stringResource(if (failed.blocking) R.string.status_blocked else R.string.status_failed),
         failed.message,
         container = MaterialTheme.colorScheme.errorContainer,
     ) {
+        if (failed.blocking) {
+            Text(stringResource(R.string.status_blocked_body), style = MaterialTheme.typography.bodySmall)
+        }
         when (failed.problem) {
             Problem.NO_CREDENTIALS, Problem.CREDENTIALS_REJECTED -> CredentialsButtons(onPaste = onPasteCredentials)
             Problem.QUOTA_PROJECT -> Button(onClick = { onOpenTab(Tab.SETTINGS) }) { Text(stringResource(R.string.action_set_quota)) }
@@ -235,10 +240,15 @@ private fun ProblemCard(
                 OutlinedButton(onClick = { onOpenTab(Tab.APPS) }) { Text(stringResource(R.string.action_review_apps)) }
                 OutlinedButton(onClick = { onOpenTab(Tab.SITES) }) { Text(stringResource(R.string.action_review_sites)) }
             }
-            else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = actions.connect) { Text(stringResource(R.string.action_retry)) }
-                OutlinedButton(onClick = onOpenLog) { Text(stringResource(R.string.action_view_log)) }
+            else -> Unit
+        }
+        // Retrying while the VPN is up asks the running service to rebuild the tunnel now.
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = actions.connect) { Text(stringResource(R.string.action_retry)) }
+            if (failed.blocking) {
+                OutlinedButton(onClick = actions.disconnect) { Text(stringResource(R.string.action_disconnect)) }
             }
+            OutlinedButton(onClick = onOpenLog) { Text(stringResource(R.string.action_view_log)) }
         }
     }
 }

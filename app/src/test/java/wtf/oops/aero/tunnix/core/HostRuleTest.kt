@@ -24,7 +24,7 @@ class HostRuleTest {
 
     @Test
     fun refusesWhatIsNotAName() {
-        listOf("", "   ", "http://", "1.2.3.4", "[2001:db8::1]", "exa mple.com", "-bad.com", "a..b").forEach {
+        listOf("", "   ", "http://", "1.2.3.4", "[2001:db8::1]", "2001:db8::1", "fe80::1", "exa mple.com", "-bad.com", "a..b").forEach {
             assertNull(it, domain(it))
         }
         assertNull(HostRule.fromInput(HostMatch.KEYWORD, "two words"))
@@ -56,5 +56,9 @@ class HostRuleTest {
             assertEquals(rule, HostRule.decode(rule.encode()))
         }
         assertNull(HostRule.decode("regex:.*"))
+        // What was saved stays as saved: no second round of "www." trimming on every start.
+        val saved = HostRule.fromInput(HostMatch.DOMAIN, "www.www.example.com")!!
+        assertEquals("www.example.com", saved.value)
+        assertEquals(saved, HostRule.decode(saved.encode()))
     }
 }

@@ -20,30 +20,48 @@ object Toml {
         append('"')
     }
 
-    /** The value of a `key = "..."` or `key = '...'` line (a trailing comment is fine), else null. */
+    /**
+     * The value of a one-line `key = "..."`, `key = '...'`, `key = """..."""` or `key = '''...'''`
+     * (a trailing comment is fine), else null. Strings spanning lines are out of scope.
+     */
     fun stringValue(line: String, key: String): String? {
         val match = Regex("""^\s*${Regex.escape(key)}\s*=\s*(.*)$""").find(line) ?: return null
         val rest = match.groupValues[1]
         return when {
+            rest.startsWith("'''") -> rest.indexOf("'''", 3).takeIf { it >= 3 }?.let { rest.substring(3, it) }
+            rest.startsWith("\"\"\"") -> rest.indexOf("\"\"\"", 3).takeIf { it >= 3 }?.let { unescape(rest.substring(3, it)) }
             rest.startsWith("'") -> rest.indexOf('\'', 1).takeIf { it > 0 }?.let { rest.substring(1, it) }
-            rest.startsWith("\"") -> basicString(rest)
+            rest.startsWith("\"") -> closingQuote(rest)?.let { unescape(rest.substring(1, it)) }
             else -> null
         }
     }
 
-    private fun basicString(text: String): String? {
-        val out = StringBuilder()
+    /** Where the basic string opening [text] ends: its first quote not escaped by a backslash. */
+    private fun closingQuote(text: String): Int? {
         var i = 1
         while (i < text.length) {
-            val c = text[i]
-            if (c == '"') return out.toString()
+            when (text[i]) {
+                '\\' -> i += 2
+                '"' -> return i
+                else -> i++
+            }
+        }
+        return null
+    }
+
+    /** A basic string's content with its escapes resolved; null for an invalid escape. */
+    private fun unescape(content: String): String? {
+        val out = StringBuilder()
+        var i = 0
+        while (i < content.length) {
+            val c = content[i]
             if (c != '\\') {
                 out.append(c)
                 i++
                 continue
             }
-            if (i + 1 >= text.length) return null
-            val escape = text[i + 1]
+            if (i + 1 >= content.length) return null
+            val escape = content[i + 1]
             i += 2
             when (escape) {
                 '"' -> out.append('"')
@@ -55,8 +73,8 @@ object Toml {
                 'f' -> out.append('\u000c')
                 'u', 'U' -> {
                     val digits = if (escape == 'u') 4 else 8
-                    if (i + digits > text.length) return null
-                    val code = text.substring(i, i + digits).toIntOrNull(16) ?: return null
+                    if (i + digits > content.length) return null
+                    val code = content.substring(i, i + digits).toIntOrNull(16) ?: return null
                     if (!Character.isValidCodePoint(code)) return null
                     out.appendCodePoint(code)
                     i += digits
@@ -64,6 +82,6 @@ object Toml {
                 else -> return null
             }
         }
-        return null
+        return out.toString()
     }
 }
