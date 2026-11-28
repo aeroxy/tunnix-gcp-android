@@ -28,12 +28,24 @@ object Toml {
         val match = Regex("""^\s*${Regex.escape(key)}\s*=\s*(.*)$""").find(line) ?: return null
         val rest = match.groupValues[1]
         return when {
-            rest.startsWith("'''") -> rest.indexOf("'''", 3).takeIf { it >= 3 }?.let { rest.substring(3, it) }
-            rest.startsWith("\"\"\"") -> rest.indexOf("\"\"\"", 3).takeIf { it >= 3 }?.let { unescape(rest.substring(3, it)) }
+            rest.startsWith("'''") -> tripleEnd(rest, '\'')?.let { rest.substring(3, it) }
+            rest.startsWith("\"\"\"") -> tripleEnd(rest, '"')?.let { unescape(rest.substring(3, it)) }
             rest.startsWith("'") -> rest.indexOf('\'', 1).takeIf { it > 0 }?.let { rest.substring(1, it) }
             rest.startsWith("\"") -> closingQuote(rest)?.let { unescape(rest.substring(1, it)) }
             else -> null
         }
+    }
+
+    /**
+     * Where the content of the triple-quoted string opening [text] ends. The value may end in one or
+     * two [quote]s of its own, so a run of four or five closing quotes ends with the delimiter's three.
+     */
+    private fun tripleEnd(text: String, quote: Char): Int? {
+        val first = text.indexOf(quote.toString().repeat(3), 3)
+        if (first < 0) return null
+        var end = first
+        while (end < first + 2 && end + 3 < text.length && text[end + 3] == quote) end++
+        return end
     }
 
     /** Where the basic string opening [text] ends: its first quote not escaped by a backslash. */

@@ -10,8 +10,10 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * DNS over TCP to a public resolver, through tunnix: the lookup leaves from Cloud Shell, so the
@@ -19,7 +21,10 @@ import java.util.concurrent.RejectedExecutionException
  * fake addresses can't stand in for (TXT, MX, SRV, ...).
  */
 class TunnelDns(private val tunnixPort: () -> Int) : DnsUpstream {
-    private val executor = Executors.newCachedThreadPool { Thread(it, "tunnel-dns").apply { isDaemon = true } }
+    // Bounded both ways: if tunnix stalls, a flood of lookups fails fast instead of piling up threads.
+    private val executor = ThreadPoolExecutor(0, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32)) {
+        Thread(it, "tunnel-dns").apply { isDaemon = true }
+    }
 
     override fun query(packet: ByteArray, answer: (ByteArray?) -> Unit) {
         try {

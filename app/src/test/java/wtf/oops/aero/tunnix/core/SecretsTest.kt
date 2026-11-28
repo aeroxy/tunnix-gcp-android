@@ -24,6 +24,9 @@ class SecretsTest {
             "password = \"S3CR3T\"",
             "password = \"pre\\\"S3CR3T\\\" tail S3CR3T\"",
             "password = 'S3CR3T'",
+            "password = \"\"\"S3CR3T \"q\" S3CR3T\"\"\"\"",
+            "password = '''S3CR3T 'q' S3CR3T'''",
+            "password = \"\"\"S3CR3T unterminated",
             """{"refresh_token": "rt-S3CR3T", "client_secret": "S3CR3T"}""",
             "refresh_token=rt-S3CR3T&client_id=x",
         )

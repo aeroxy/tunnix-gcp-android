@@ -21,6 +21,10 @@ class TomlTest {
         assertEquals("a \"b\" c", Toml.stringValue("password = \"\"\"a \"b\" c\"\"\"", "password"))
         assertEquals("raw\\n", Toml.stringValue("password = '''raw\\n'''", "password"))
         assertEquals("x\"y", Toml.stringValue("password = \"x\\\"y\"", "password"))
+        // Up to two quotes right before the closing three belong to the value.
+        assertEquals("abc'", Toml.stringValue("password = '''abc''''", "password"))
+        assertEquals("abc\"\"", Toml.stringValue("password = \"\"\"abc\"\"\"\"\"", "password"))
+        assertEquals("abc", Toml.stringValue("password = '''abc''' # comment '''", "password"))
         assertNull(Toml.stringValue("password = 123", "password"))
         assertNull(Toml.stringValue("password = \"unterminated", "password"))
         assertNull(Toml.stringValue("passwords = \"abc\"", "password"))
