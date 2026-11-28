@@ -108,6 +108,20 @@ class DnsHandlerTest {
     }
 
     @Test
+    fun onlyTheExcludedAddressesOfAMixedAnswerGoDirect() {
+        val publicAddress = requireNotNull(Cidr.parseAddress("8.8.4.4"))
+        val mixed = DnsUpstream { packet, answer ->
+            val question = Dns.parseQuery(packet)!!
+            answer(Dns.reply(packet, question, listOf(officeAddress, publicAddress), ttl = 300))
+        }
+        val policy = RoutePolicy(DestinationMode.EXCEPT, emptyList(), listOf(requireNotNull(Cidr.parse("10.0.0.0/8"))), true)
+        val handler = DnsHandler({ policy }, fakeIps, directIps, mixed, tunnel)
+        assertEquals(2, Dns.answers(ask(handler, "both.example")!!).size)
+        assertTrue(officeAddress in directIps)
+        assertFalse(publicAddress in directIps)
+    }
+
+    @Test
     fun answersToQuestionsAskedBeforeARuleChangeAreNotRemembered() {
         var pending: (() -> Unit)? = null
         val slow = DnsUpstream { packet, answer ->
