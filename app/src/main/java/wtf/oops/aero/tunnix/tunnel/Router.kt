@@ -114,6 +114,12 @@ class Router(
     // ---- TCP ----
 
     private fun connect(client: Socket, clientIn: InputStream, clientOut: OutputStream, requested: Target) {
+        // Nothing listens on the VPN's own addresses over TCP. Refusing at once matters for Android's
+        // Private DNS probe (port 853 on the VPN's DNS address), which otherwise waits out a timeout
+        // before falling back to plain DNS.
+        if (requested is Target.Ip && requested.address.address in Networks.TUN) {
+            return clientOut.write(Socks5.reply(Socks5.REP_CONNECTION_REFUSED))
+        }
         // A fake address from before the app restarted maps to no name; the app will look it up again.
         val target = resolve(requested) ?: return clientOut.write(Socks5.reply(Socks5.REP_HOST_UNREACHABLE))
         val upstream = when (route(target)) {
@@ -212,6 +218,7 @@ class Router(
                     dns.handle(datagram.data) { answer -> session.reply(target, answer, answer.size) }
                     continue
                 }
+                if (target is Target.Ip && target.address.address in Networks.TUN) continue
                 val resolved = resolve(target) ?: continue
                 when (route(resolved)) {
                     Route.TUNNEL -> logDroppedUdp(resolved)

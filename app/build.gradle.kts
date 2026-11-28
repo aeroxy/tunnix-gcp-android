@@ -11,7 +11,12 @@ val hevVersion = providers.gradleProperty("hev.version").get()
 
 android {
     namespace = "wtf.oops.aero.tunnix"
-    compileSdk = 37
+    // Compose 1.13 needs the 37.1 SDK to compile against.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "wtf.oops.aero.tunnix"
