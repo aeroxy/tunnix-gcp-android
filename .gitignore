@@ -1,2 +1,15 @@
 /refs
 .DS_Store
+*.iml
+*.log
+.gradle/
+.idea/
+.kotlin/
+.vscode/
+build/
+captures/
+local.properties
+
+# Native pieces the build scripts produce (scripts/build-tunnix.sh, scripts/fetch-hev.sh).
+/app/libs/
+/app/src/main/jniLibs/
