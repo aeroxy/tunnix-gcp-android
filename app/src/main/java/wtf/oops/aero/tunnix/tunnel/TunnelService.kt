@@ -185,9 +185,11 @@ class TunnelService : VpnService() {
         withContext(NonCancellable) {
             teardown()
             // On the main thread, like onStartCommand, so a start request can't slip in between the
-            // check and the stop. A newer session (connect right after disconnect) owns the service.
+            // check and the stop. A newer session that is still live (connect right after disconnect)
+            // owns the service; one cancelled while it waited for this teardown doesn't.
             withContext(Dispatchers.Main) {
-                if (session !== me) return@withContext
+                val successor = session
+                if (successor !== me && successor?.isActive == true) return@withContext
                 if (failed != null) {
                     EventLog.error(TAG, failed.message.orEmpty(), failed.cause)
                     TunnelStatus.set(TunnelState.Failed(failed.problem, failed.message.orEmpty(), failed.link))
