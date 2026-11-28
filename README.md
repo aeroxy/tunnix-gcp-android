@@ -26,7 +26,8 @@ gcloud or OpenSSH:
    [gcs](https://github.com/aeroxy/google-cloud-shell-cli) does, and runs
    [a setup script](app/src/main/assets/cloudshell-setup.sh). That script keeps `~/tunnix` (the same
    layout `tunnix-up` uses) serving tunnix on port 8080: it installs or upgrades the server binary
-   (never downgrading it), sets the password, and starts the server.
+   (never downgrading it, and only a release matching the pinned SHA-256), sets the password, and
+   starts the server.
 4. Gets a fresh `CloudShellAuthorization` cookie for the web host, and checks the server answers through it.
 5. Runs the tunnix client, then proves traffic flows by fetching the exit address through it.
 6. Turns on the VPN.
@@ -108,4 +109,5 @@ scripts/fetch-hev.sh      # downloads hev-socks5-tunnel's Android library, check
 ```
 
 Versions of the native parts live in `gradle.properties`. Bumping `tunnix.version` also upgrades
-servers the app sets up.
+servers the app sets up; update `tunnix.linuxSha256` with it (the SHA-256 of that release's
+`tunnix_linux_x86_64.zip`), or Cloud Shell refuses the download.
